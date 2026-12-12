@@ -29,6 +29,7 @@ def main():
     parser.add_argument("xplat", type=Path)
     parser.add_argument("--write-pins", action="store_true")
     parser.add_argument("--stage", type=Path)
+    parser.add_argument("--local", action="store_true", help="export a transport-free development stage")
     args = parser.parse_args()
     inspect_tree()
     repo = args.xplat.resolve()
@@ -56,7 +57,7 @@ def main():
         check_export(plan, export)
         with tempfile.TemporaryDirectory(dir=stage.parent) as staging:
             job = Path(staging) / "product"
-            assemble(plan, job)
+            assemble(plan, job, repo, not args.local)
             shutil.copytree(export, job / "components")
             shutil.copy2(Path(tmp) / "resolved.json", job / "resolved.json")
             job.rename(stage)
@@ -79,15 +80,18 @@ def check_export(plan, export):
                     f"export drift: {name}")
 
 
-def assemble(plan, stage):
+def assemble(plan, stage, repo, ros):
     spec = plan["packages"][plan["application"]]
     template = ROOT / "integrations/microros"
     main = stage / "main"
     main.mkdir(parents=True)
-    for name in ("CMakeLists.txt", "defaults", "app-colcon.meta"):
+    templates = ["CMakeLists.txt"]
+    if ros:
+        templates.extend(["defaults", "app-colcon.meta"])
+    for name in templates:
         shutil.copyfile(child(template, name), stage / name)
     for file in (template / "main").iterdir():
-        if file.suffix in {".c", ".h"} or file.name == "CMakeLists.txt":
+        if file.name == "CMakeLists.txt" or (ros and file.suffix in {".c", ".h"}):
             shutil.copyfile(child(template / "main", file.name), main / file.name)
     for path, content in plan["generated"].items():
         require(path in {"generated/xp_devices.c", "generated/xp_devices.h"}, path)
@@ -105,12 +109,24 @@ def assemble(plan, stage):
         dest.parent.mkdir(exist_ok=True, parents=True)
         shutil.copyfile(src, dest)
     cmake = main / "app_sources.cmake"
-    files = " ".join(x.removeprefix("project/src/") for x in spec["sources"])
-    inc = plan["esp_idf"]["components"]["main"]["include_dirs"]
-    require(inc == ["project/src/app"], "unexpected app include dirs")
-    cmake.write_text(f"set(FISHBOT_APP_SOURCES {files})\n"
-                     f"set(FISHBOT_APP_INCLUDES {inc[0].removeprefix('project/src/')})\n")
+    app = plan["esp_idf"]["components"]["main"]
+    require(app["include_dirs"] == ["project/src/app"] and
+            app["priv_include_dirs"] == ["generated"], "unexpected include roots")
+    sources = [x.removeprefix("project/src/").removeprefix("generated/")
+               for x in app["sources"]]
+    cmake.write_text(
+        f"set(FISHBOT_ROS {int(ros)})\n"
+        f"set(FISHBOT_APP_SOURCES {' '.join(sources)})\n"
+        f"set(FISHBOT_APP_INCLUDES app)\n"
+        f"set(FISHBOT_APP_REQUIRES {' '.join(app['requires'] + app['priv_requires'])})\n")
+    config = plan["build"]["files"]
+    require(config["board_defaults"] == f"project/{BOARD}/idf.defaults" and
+            config["kconfig"].startswith("platform/"), "unexpected Kconfig source")
+    shutil.copyfile(child(repo, config["kconfig"].removeprefix("platform/")),
+                    stage / "platform.defaults")
     shutil.copyfile(ROOT / BOARD / "idf.defaults", stage / "idf.defaults")
+    if not ros:
+        return
     package = ROOT / "ros2/src/fishbot_interfaces"
     require({p.name for p in (package / "msg").iterdir()} ==
             {"Permit.msg", "DriveCommand.msg", "Feedback.msg"}, "unexpected ROS contract")

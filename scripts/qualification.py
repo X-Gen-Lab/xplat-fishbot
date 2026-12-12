@@ -1,0 +1,86 @@
+"""Two clean Git checkouts. Compare actual deliverables before producing internal evidence."""
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+from firmware import RECORD, digest, output, run, source
+from layout import ROOT, json_file, require
+from package import MODES
+
+
+def check(cwd, log, *cmd, env=None):
+    print("+", cwd, *cmd, flush=True)
+    with log.open("x") as fp:
+        status = subprocess.run(cmd, cwd=cwd, env=env, stdout=fp, stderr=subprocess.STDOUT)
+    tail = log.read_text(errors="replace").splitlines()
+    print("\n".join(tail[-30 if status.returncode else -2:]), flush=True)
+    status.check_returncode()
+
+
+def qualify(out, selected):
+    current = source()
+    require(current["clean"], "qualification requires a clean Git checkout")
+    commit = current["commit"]
+    require(not out.is_relative_to(ROOT) and not out.exists(), "use a fresh external directory")
+    evidence = out / "receipt"
+    evidence.mkdir(parents=True)
+    roots = out / "a", out / "b"
+    for root in roots:
+        run("git", "init", "-q", root)
+        run("git", "-C", root, "fetch", "-q", "--depth=1", "--no-tags", ROOT, commit)
+        run("git", "-C", root, "checkout", "-q", "--detach", "FETCH_HEAD")
+        require(output("git", "-C", root, "rev-parse", "HEAD") == commit, "checkout drift")
+    first = roots[0]
+    if not selected:
+        check(first, evidence / "style.log", sys.executable, "-B", "scripts/style.py",
+              "--nexus", os.environ["NEXUS"])
+        check(first, evidence / "host.log", "bash", "scripts/build.sh", "host")
+        check(first, evidence / "sil.log", "bash", "scripts/build.sh", "sil", out / "traces")
+    images = {}
+    for mode in [selected] if selected else MODES:
+        records = []
+        for root in roots:
+            tag = f"{mode}-{root.name}"
+            check(root, out / f"{tag}.log", "bash", "scripts/build.sh", mode)
+            base = root / "build" / mode
+            record = json_file(base / RECORD)
+            require(record["source"] == current and not record["incremental"], "unbound build")
+            target = base / ("current" if mode == "local" else "build")
+            for name, value in record["image"]["hashes"].items():
+                require(digest(target / name) == value, f"hash mismatch: {name}")
+            (evidence / f"{tag}.json").write_text(json.dumps(record, indent=2) + "\n")
+            check(root, evidence / f"{tag}-qemu.log", "bash", "scripts/qemu.sh", target)
+            records.append({k: v for k, v in record.items() if k != "seconds"})
+        require(records[0] == records[1], f"{mode}: cold build mismatch, compare {evidence}")
+        images[mode] = records[0]["image"]["hashes"]
+        print("PASS cold comparison", mode, images[mode])
+    if not selected:
+        env = {"PATH": "/usr/bin:/bin", "HOME": os.environ["HOME"], "LANG": "C.UTF-8"}
+        check(first, evidence / "ros.log", "bash", "-ec",
+              'if [[ -n "$1" ]]; then source "$1"; fi; exec bash scripts/ros_check.sh "$2"',
+              "ros", os.environ.get("FISHBOT_ROS_ENV", ""), out / "ros", env=env)
+        check(first, evidence / "agent.log", "bash", "scripts/agent_check.sh", out / "agent",
+              Path(os.environ["FISHBOT_AGENT_PREFIX"]).resolve(), Path(os.environ["CACHE"]).resolve())
+        shutil.copyfile(out / "ros/ros-packages.tsv", evidence / "ros-packages.tsv")
+        shutil.copyfile(out / "traces/report.json", evidence / "sil-report.json")
+    require(source() == current and all(not output("git", "-C", p, "status", "--porcelain")
+                                        for p in roots), "qualification input drift")
+    summary = {"commit": commit, "images": images,
+               "evidence": {p.name: digest(p) for p in sorted(evidence.iterdir())}}
+    (evidence / "checks.json").write_text(json.dumps(summary, indent=2) + "\n")
+    if not selected:
+        check(first, out / "package.log", sys.executable, "-B", "scripts/package.py",
+              out / "candidate", "--evidence", evidence)
+    print("PASS", commit, "software checks", evidence)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--mode", choices=MODES, help="CI firmware and QEMU subset only")
+    args = parser.parse_args()
+    qualify(args.out.resolve(), args.mode)

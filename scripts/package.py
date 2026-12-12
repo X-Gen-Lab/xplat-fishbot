@@ -1,0 +1,125 @@
+"""Produce internal software candidates only. No signing, publishing or flashing."""
+import argparse
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+from firmware import BUILD, RECORD, digest, output, run, source
+from image_check import verify
+from layout import BOARD, ROOT, json_file, require
+
+MODES = ("local", "microros")
+
+
+def sbom(commit):
+    """SPDX source-level material list. SDK archives are also traced by the maps."""
+    remote = "https://github.com/X-Gen-Lab/xplat-fishbot"
+    platform = json_file(ROOT / "dependencies/xplat.lock.json")
+    sdk = json_file(ROOT / BOARD / "target.json")["config"]
+    items = [("xplat-fishbot", remote, commit),
+             ("xplat", platform["url"], platform["revision"]),
+             ("esp-idf", "https://github.com/espressif/esp-idf", sdk["sdk_commit"])]
+    for url, revision in sorted(json_file(ROOT / "dependencies/repos.lock.json").values()):
+        items.append((url.rsplit("/", 1)[-1], url, revision))
+    packages = [{"SPDXID": f"SPDXRef-pkg-{i}", "name": name, "versionInfo": rev,
+                 "downloadLocation": f"git+{url}.git@{rev}", "filesAnalyzed": False,
+                 "copyrightText": "NOASSERTION", "licenseDeclared": "NOASSERTION",
+                 "licenseConcluded": "NOASSERTION"}
+                for i, (name, url, rev) in enumerate(items)]
+    relations = [{"spdxElementId": "SPDXRef-pkg-0", "relationshipType": "DEPENDS_ON",
+                  "relatedSpdxElement": p["SPDXID"]} for p in packages[1:]]
+    timestamp = int(output("git", "show", "-s", "--format=%ct", commit))
+    created = datetime.fromtimestamp(timestamp, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return {"spdxVersion": "SPDX-2.3", "dataLicense": "CC0-1.0", "SPDXID": "SPDXRef-DOCUMENT",
+            "name": "FishBot source inputs", "documentNamespace": f"{remote}/sbom/{commit}",
+            "creationInfo": {"creators": ["Tool: fishbot-package"], "created": created},
+            "documentDescribes": ["SPDXRef-pkg-0"], "packages": packages,
+            "relationships": relations}
+
+
+def checked_record(mode, current):
+    record = json_file(BUILD / mode / RECORD)
+    require(record["mode"] == mode and not record["incremental"] and
+            record["source"] == current and current["clean"], "not a clean cold build of HEAD")
+    require(record["image"] == verify(mode), f"{mode}: image, configuration or input drift")
+    return record
+
+
+def bundle(dest, evidence=None):
+    dest = dest.absolute()
+    require(not dest.resolve().is_relative_to(ROOT) and not dest.exists() and
+            not dest.is_symlink(), "use a new directory outside the checkout")
+    current = source()
+    require(current["clean"], "candidate packaging requires a clean Git checkout")
+    commit = current["commit"]
+    version = json_file(ROOT / "src/component.json")["version"]
+    run(sys.executable, "-B", "scripts/check_reference.py")
+    records = {mode: checked_record(mode, current) for mode in MODES}
+    require(all(r["version"] == version for r in records.values()), "version drift")
+    for key in ("sdk", "tools", "python", "xplat", "submodules", "products"):
+        require(records["local"][key] == records["microros"][key], f"inconsistent {key}")
+    require(records["local"]["image"]["plan_sha256"] ==
+            records["microros"]["image"]["plan_sha256"], "different XPlat compositions")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
+        root = Path(tmp) / "candidate"
+        root.mkdir()
+        run("git", "archive", "--format=tar.gz", "--prefix=fishbot/",
+            "--output", root / "source.tar.gz", commit)
+        # Never package untracked settings or ignored files alongside the reviewed inputs.
+        paths = subprocess.check_output(["git", "ls-tree", "-r", "-z", "--name-only",
+                                         commit, "--", "dependencies", "config", "notices"])
+        for name in paths.decode().split("\0"):
+            if name:
+                dest_file = root / name
+                dest_file.parent.mkdir(parents=True, exist_ok=True)
+                dest_file.write_bytes(subprocess.check_output(["git", "show", f"{commit}:{name}"]))
+        for mode, record in records.items():
+            source_dir = BUILD / mode
+            out = source_dir / ("current" if mode == "local" else "build")
+            target = root / mode
+            target.mkdir()
+            for name, tag in record["image"]["hashes"].items():
+                shutil.copyfile(out / name, target / name)
+                require(digest(target / name) == tag, f"copy drift: {name}")
+            shutil.copyfile(source_dir / RECORD, target / RECORD)
+        (root / "sbom.spdx.json").write_text(json.dumps(sbom(commit), indent=2) + "\n")
+        if evidence:
+            summary = json_file(evidence / "checks.json")
+            require(summary["commit"] == commit and
+                    summary["images"] == {k: v["image"]["hashes"] for k, v in records.items()},
+                    "qualification evidence mismatches the candidate")
+            for name, tag in summary["evidence"].items():
+                require(Path(name).name == name and name.endswith((".log", ".json", ".tsv")) and
+                        digest(evidence / name) == tag, f"log drift: {name}")
+                (root / "evidence").mkdir(exist_ok=True)
+                shutil.copyfile(evidence / name, root / "evidence" / name)
+            shutil.copyfile(evidence / "checks.json", root / "checks.json")
+        (root / "RELEASE.md").write_text(
+            f"# FishBot {version} 内部软件验证候选\n\n"
+            f"源码提交 `{commit}`。固件未签收，`commissioned=false`，禁止驱动。\n\n"
+            "本包仅供本地软件验证。独立审核、QA、远端 CI 与发行授权必须另行确认。"
+            "板级 M2 起转、轮位、超声、IMU、真实网络和负载均未签收。"
+            "配置、程序与 ROS 2 同源，完整重建说明见源码包的 README.md 和 docs/build.md。"
+            "SPDX 列出直接锁定源码，实际链接库详见两个 MAP，许可范围见 notices。\n\n"
+            + ("同提交隔离复验见 checks.json。\n" if evidence else
+               "本次只核对冷构建和工件，未附完整测试或资格结论。\n"))
+        paths = sorted(p for p in root.rglob("*") if p.is_file())
+        sums = "".join(f"{digest(p)}  {p.relative_to(root).as_posix()}\n" for p in paths)
+        (root / "SHA256SUMS").write_text(sums)
+        run("sha256sum", "--check", "SHA256SUMS", cwd=root)
+        require(source() == current, "candidate changed during packaging")
+        root.rename(dest)
+    print("INTERNAL ONLY", commit, "SHA256SUMS", digest(dest / "SHA256SUMS"))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--evidence", type=Path)
+    args = parser.parse_args()
+    bundle(args.out, args.evidence)

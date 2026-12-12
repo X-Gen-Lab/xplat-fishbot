@@ -1,4 +1,4 @@
-"""Compare resolved inputs against compiled and linked objects and output hashes."""
+"""Check the actual translation units, effective configuration and linked images."""
 from collections import Counter
 from hashlib import sha256
 import json
@@ -9,48 +9,98 @@ import sys
 from layout import ROOT, json_file, require
 
 
-def verify(mode):
-    local = mode == "local"
-    base = ROOT / "build" / mode
-    out = base / ("current" if local else "build")
-    plan = json_file(out / "composition.json" if local else base / "resolved.json")
+def sha(path):
+    return sha256(path.read_bytes()).hexdigest()
+
+
+def compare_stage(base, plan, ros):
+    out = base / "build"
+    desc = json_file(out / "project_description.json")
+    require(desc["target"] == plan["build"]["config"]["board"] and
+            desc["project_version"] == plan["packages"]["fishbot.app"]["version"],
+            "wrong target or version")
+    settings = set((base / "sdkconfig").read_text().splitlines())
+    require("CONFIG_APP_REPRODUCIBLE_BUILD=y" in settings, "reproducible IDF image required")
+    for defaults in ["platform.defaults", "idf.defaults"] + (["defaults"] if ros else []):
+        for line in (base / defaults).read_text().splitlines():
+            if line.startswith("CONFIG_"):
+                key, _, value = line.partition("=")
+                require((f"# {key} is not set" if value == "n" else line) in settings,
+                        f"effective config differs: {key}")
+
+    main = base / "main"
+    for field in ("sources", "headers"):
+        for src in plan["packages"]["fishbot.app"][field]:
+            path = src.removeprefix("project/src/")
+            require(sha(main / path) == sha(ROOT / "src" / path), f"app drift: {src}")
+    for path, content in plan["generated"].items():
+        require((main / Path(path).name).read_text() == content, f"binding drift: {path}")
+    components = base / "components"
+    for name, digest in json_file(components / "xplat-components.json")["files"].items():
+        require(sha(components / name) == digest, f"component drift: {name}")
+        if "/tree/project/" in name:
+            require(digest == sha(ROOT / name.split("/tree/project/")[1]), name)
+    if ros:
+        for p in (ROOT / "integrations/microros/main").iterdir():
+            if p.suffix in {".c", ".h"}:
+                require(sha(main / p.name) == sha(p), f"integration drift: {p}")
+        for p in (ROOT / "ros2/src/fishbot_interfaces/msg").glob("*.msg"):
+            for folder in [base / "extra_ros_packages",
+                           components / "micro_ros_espidf_component/micro_ros_src/src/extra_packages"]:
+                require(sha(folder / "fishbot_interfaces/msg" / p.name) == sha(p),
+                        f"message drift: {p}")
+
+
+def verify(mode, base=None, locked=None):
+    require(mode in {"local", "microros"}, "unknown product")
+    ros = mode == "microros"
+    locked = not ros if locked is None else locked
+    base = base or ROOT / "build" / mode
+    out = base / ("current" if locked else "build")
+    plan = json_file(out / "composition.json" if locked else base / "resolved.json")
+    for path, tag in plan["inputs"].items():
+        if path.startswith("project/"):
+            require(sha(ROOT / path.removeprefix("project/")) == tag, f"source drift: {path}")
     wanted = [Path(x).name for x in plan["sources"]]
-    if not local:
+    if ros:
         wanted += ["network.c", "session.c"]
+    if not locked:
+        compare_stage(base, plan, ros)
         entries = json_file(out / "compile_commands.json")
-        inputs = [Path(e["file"]) for e in entries if "/main/" in e["file"]
-                  or "/xp_" in e["file"]]
-        require(Counter(p.name for p in inputs) == Counter(wanted),
-                "compiled source mismatch")
-        for path in inputs:
-            require(path.resolve().is_relative_to(base), f"unstaged input: {path}")
-        for src in plan["packages"]["fishbot.app"]["sources"]:
-            suffix = src.removeprefix("project/src/")
-            require((base / "main" / suffix).read_bytes() ==
-                    (ROOT / "src" / suffix).read_bytes(), f"app drift: {src}")
+        inputs = []
+        for e in entries:
+            path = Path(e["file"])
+            if path.is_relative_to(base / "main") or (
+                    path.is_relative_to(base / "components") and
+                    path.relative_to(base / "components").parts[0].startswith("xp_")):
+                require(path.resolve().is_relative_to(base), f"unstaged input: {path}")
+                if (base / "main") in path.parents:
+                    require(("-DFISHBOT_ROS=1" in e["command"]) == ros,
+                            f"wrong assembly: {path.name}")
+                inputs.append(path.name)
+        require(Counter(inputs) == Counter(wanted), "compiled source mismatch")
     require(len(set(wanted)) == len(wanted), "ambiguous compilation units")
-    link = "link.map" if local else "fishbot_v2.map"
+    stem, link = ("app", "link.map") if locked else ("fishbot_v3", "fishbot_v3.map")
     text = (out / link).read_text(encoding="utf-8")
     actual = re.findall(r"^esp-idf/(?:main|xp_\w+)/lib\w+\.a\((\w+\.c)\.obj\)", text, re.M)
     require(Counter(wanted) == Counter(actual), f"linked units: {actual} != {wanted}")
-    require(("libmicroros.a(" in text) != local, "wrong transport linkage")
-    stem = "app" if local else "fishbot_v2"
-    files = [stem + ".bin", stem + ".elf", link]
-    hashes = {f: sha256((out / f).read_bytes()).hexdigest() for f in files}
-    if local:
+    require(("libmicroros.a(" in text) == ros, "wrong transport linkage")
+    paths = [stem + ".bin", stem + ".elf", link]
+    hashes = {name: sha(out / name) for name in paths}
+    if locked:
         published = json_file(out / "manifest.json")["files"]
-        require(all(published[f] == h for f, h in hashes.items()), "bad manifest")
-    else:
-        for p in (ROOT / "ros2/src/fishbot_interfaces/msg").glob("*.msg"):
-            for folder in [base / "extra_ros_packages",
-                           base / "components/micro_ros_espidf_component/micro_ros_src/src/extra_packages"]:
-                require((folder / "fishbot_interfaces/msg" / p.name).read_bytes() ==
-                        p.read_bytes(), f"message drift: {p}")
-    size = (out / files[0]).stat().st_size
+        require(all(sha(out / name) == h for name, h in published.items()) and
+                hashes.items() <= published.items(), "bad native manifest")
+    size = (out / paths[0]).stat().st_size
     require(0 < size <= 0x177000, f"application partition overflow: {size}")
-    print(json.dumps(dict(mode=mode, inputs=sorted(actual), bytes=size,
-                          hashes=hashes), sort_keys=True))
+    result = dict(mode=mode, inputs=sorted(actual), bytes=size, hashes=hashes,
+                  config_sha256=sha((out if locked else base) / "sdkconfig"),
+                  plan_sha256=sha(out / "composition.json" if locked else base / "resolved.json"))
+    if ros:
+        result["microros_sha256"] = sha(base / "components/micro_ros_espidf_component/libmicroros.a")
+    print(json.dumps(result, sort_keys=True))
     print("PASS", mode, len(actual), "linked units and firmware hashes")
+    return result
 
 
 if __name__ == "__main__":
