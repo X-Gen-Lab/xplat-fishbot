@@ -92,3 +92,59 @@ bool fb_motion_observe(const fb_geometry_t* g, const int32_t delta[4],
     *twist = v;
     return true;
 }
+
+bool fb_plan_init(fb_planner_t* p, const fb_limits_t* l) {
+    *p = (fb_planner_t){0};
+    if (!(l->linear_mps > 0 && l->linear_mps <= 100 && l->yaw_radps > 0 &&
+          l->yaw_radps <= 100 && l->accel_mps2 > 0 && l->accel_mps2 <= 100 &&
+          l->decel_mps2 > 0 && l->decel_mps2 <= 100 && l->jerk_mps3 > 0 &&
+          l->jerk_mps3 <= 20000))
+        return false;
+    const double interval = FB_PERIOD_US * 1e-6;
+    double width = ceil(2 * fmax(l->accel_mps2, l->decel_mps2) /
+                        (l->jerk_mps3 * interval));
+    if (!(width >= 1 && width <= FB_SMOOTH_MAX))
+        return false;
+    p->width = (unsigned)width;
+    return true;
+}
+
+bool fb_plan_step(fb_planner_t* p, const fb_geometry_t* g, const fb_limits_t* l,
+                  fb_planar_t cmd, double target[4]) {
+    double goal[4];
+    for (unsigned i = 0; i < 4; ++i)
+        target[i] = 0;
+    if (!valid(cmd) || p->width > FB_SMOOTH_MAX || p->head >= p->width ||
+        (g->type == FB_DIFFERENTIAL && cmd.y != 0))
+        return false;
+    double scale = fmax(1, fmax(hypot(cmd.x, cmd.y) / l->linear_mps,
+                                fabs(cmd.yaw) / l->yaw_radps));
+    fb_planar_t v = {cmd.x / scale, cmd.y / scale, cmd.yaw / scale};
+    if (!isfinite(scale) || !fb_motion_targets(g, v, 0, 0, 1, goal))
+        return false;
+
+    /* One fraction for the entire segment preserves kinematic consistency. */
+    double fraction = 1;
+    for (unsigned i = 0; i < 4; ++i) {
+        double delta = goal[i] - p->ramp[i];
+        double rate = delta * p->ramp[i] < 0 ? l->decel_mps2 : l->accel_mps2;
+        if (goal[i] * p->ramp[i] < 0)
+            rate = fmin(rate, l->accel_mps2);
+        if (delta)
+            fraction =
+                fmin(fraction, rate * (FB_PERIOD_US * 1e-6) / fabs(delta));
+    }
+    /* Positive weights keep speeds feasible. Re-sum for exact finite stops.
+     * The jerk is (newest ramp rate - oldest rate) / window duration. */
+    for (unsigned i = 0; i < 4; ++i) {
+        p->ramp[i] = fraction == 1
+                         ? goal[i]
+                         : p->ramp[i] + fraction * (goal[i] - p->ramp[i]);
+        p->history[p->head][i] = p->ramp[i];
+        for (unsigned j = 0; j < p->width; ++j)
+            target[i] += p->history[j][i];
+        target[i] /= p->width;
+    }
+    p->head = (p->head + 1) % p->width;
+    return true;
+}

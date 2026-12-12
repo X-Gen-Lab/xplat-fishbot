@@ -2,7 +2,7 @@
   "schema": 2,
   "kind": "component",
   "id": "fishbot.app",
-  "version": "0.1.0",
+  "version": "3.0.0",
   "sources": [
     "main.c",
     "app/app.c",

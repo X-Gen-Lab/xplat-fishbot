@@ -26,6 +26,8 @@ typedef struct {
 
 static const fb_calibration_t s_standard = {
     .g = {FB_DIFFERENTIAL, .36, .216, .5, {.0001, .0001, .0001, .0001}},
+    /* One-sample test limits isolate the original PI and reversal vectors. */
+    .limits = {1, 10, 100, 100, 20000},
     .motor_sign = {-1, 1, -1, 1},
     .encoder_sign = {1, -1, 1, -1},
     .kp = 1,
@@ -220,6 +222,11 @@ static void permission(void) {
     send(&r, .5);
     step(&r);
     assert(r.c.integral[0] == 0 && r.c.duty[1] == .25);
+    assert(!fb_control_retune(&r.c, NAN, 2));
+    assert(!fb_control_retune(&r.c, 95, 2));
+    assert(fb_control_retune(&r.c, .4, 0));
+    step(&r);
+    assert(r.c.duty[1] == .25);
     send(&r, -.1);
     step(&r);
     assert(!r.c.duty[1]);

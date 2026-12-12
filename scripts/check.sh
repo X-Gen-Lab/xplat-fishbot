@@ -8,6 +8,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 python3 -B scripts/layout.py
 python3 -B scripts/check_reference.py
+python3 -B tests/profile_test.py
 python3 -B tests/acceptance/check_bench.py
 flags=(-std=c99 -Wall -Wextra -Werror -pedantic -O2
        -fsanitize=undefined -fno-sanitize-recover=all)
@@ -26,7 +27,7 @@ test_c() {
     gcc "${flags[@]}" "${inc[@]}" "$@" -lm -o "$work/test"
     "$work/test"
 }
-for test in test_motion qa; do
+for test in test_motion qa planner; do
     test_c "$work/motion.c.o" "tests/motion/$test.c"
 done
 g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=undefined \

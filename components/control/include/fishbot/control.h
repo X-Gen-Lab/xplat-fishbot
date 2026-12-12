@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-enum { FB_PERIOD_US = 10000, FB_MAX_TTL_US = 250000 };
+enum { FB_MAX_TTL_US = 250000 };
 typedef enum {
     FB_BOOT,
     FB_IDLE,
@@ -39,6 +39,7 @@ typedef enum {
 
 typedef struct {
     fb_geometry_t g;
+    fb_limits_t limits;
     int motor_sign[4], encoder_sign[4];
     double kp, ki, max_duty, max_feedback_mps;
     unsigned
@@ -71,6 +72,8 @@ typedef struct {
 } fb_actuator_t;
 typedef struct {
     fb_calibration_t cfg;
+    fb_planner_t planner;
+    double target[4];
     fb_drive_state_t state;
     fb_drive_reason_t reason;
     uint64_t session, generation, idle_token, arm_epoch, request_id, last_seq;
@@ -105,6 +108,16 @@ bool fb_command_window(fb_request_t* r, uint64_t issued, uint64_t epoch_now,
  * \param[in]       cfg: Static calibration copied during startup.
  */
 void fb_control_init(fb_controller_t* c, const fb_calibration_t* cfg);
+
+/**
+ * \brief           Retune the PI between steps on the exclusive worker.
+ * \param[in,out]   c: Live controller. No remote write access.
+ * \param[in]       kp: Proportional duty per m/s.
+ * \param[in]       ki: Integral duty per metre.
+ * \return          False preserves both gains if matching the current output
+ *                  would exceed integrator headroom or a gain is invalid.
+ */
+bool fb_control_retune(fb_controller_t* c, double kp, double ki);
 
 /**
  * \brief           Run one release on the control worker, without blocking.

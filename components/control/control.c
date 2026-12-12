@@ -50,7 +50,7 @@ static bool configured(const fb_calibration_t* g) {
 void fb_control_init(fb_controller_t* c, const fb_calibration_t* cfg) {
     memset(c, 0, sizeof *c);
     c->cfg = *cfg;
-    if (!configured(cfg)) {
+    if (!configured(cfg) || !fb_plan_init(&c->planner, &cfg->limits)) {
         c->reason = FB_BAD_CONFIG;
         c->state = FB_FAULT;
         c->faults = 1;
@@ -72,6 +72,9 @@ static void halt(fb_controller_t* c, fb_drive_reason_t reason, uint64_t now,
     }
     c->arm_epoch = c->idle_token = c->deadline = 0;
     c->cmd = (fb_planar_t){0};
+    memset(c->target, 0, sizeof c->target);
+    if (c->planner.width && c->planner.width <= FB_SMOOTH_MAX)
+        fb_plan_init(&c->planner, &c->cfg.limits);
 }
 
 /** \brief           Issue a fresh token only for a commissioned session. */
@@ -204,13 +207,30 @@ static void supervise(fb_controller_t* c, const fb_mailbox_t* m, uint64_t now) {
     }
 }
 
+bool fb_control_retune(fb_controller_t* c, double kp, double ki) {
+    if (c->state == FB_FAULT || !(kp > 0 && kp < 100 && ki >= 0 && ki < 1000))
+        return false;
+    double next[4] = {0};
+    for (int i = 0; i < 4; ++i) {
+        if (c->state == FB_RUN && c->duty[i]) {
+            next[i] = c->duty[i] * c->cfg.motor_sign[i] -
+                      kp * (c->target[i] - c->measured[i]);
+            if (!(fabs(next[i]) <= c->cfg.max_duty))
+                return false;
+        }
+    }
+    memcpy(c->integral, next, sizeof next);
+    c->cfg.kp = kp;
+    c->cfg.ki = ki;
+    return true;
+}
+
 /** \brief           Stage PI state until every channel commits. */
 static bool compute(fb_controller_t* c, uint32_t dt, uint64_t now,
                     double integral[4], double duty[4]) {
     const fb_calibration_t* g = &c->cfg;
-    double target[4];
-    if (!fb_motion_targets(&g->g, c->cmd, now, now, c->deadline - now,
-                           target)) {
+    double* target = c->target;
+    if (!fb_plan_step(&c->planner, &g->g, &g->limits, c->cmd, target)) {
         halt(c, FB_BAD_COMMAND, now, false);
         return false;
     }

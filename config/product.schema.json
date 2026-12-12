@@ -1,0 +1,62 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "FishBot V3 static inputs in SI units",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "mode", "chassis", "period_us", "calibration", "control", "simulation"],
+  "properties": {
+    "schema": {"const": 1},
+    "mode": {"enum": ["observe", "fixture", "chassis"]},
+    "chassis": {"enum": ["differential", "mecanum_x"]},
+    "period_us": {"const": 10000},
+    "calibration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "track_m", "wheelbase_m", "meters_per_count", "wheel_radius_m", "drive_ratio", "imu_vertical_axis", "gyro_bias_radps"],
+      "properties": {
+        "source": {"type": "string", "minLength": 1, "maxLength": 100},
+        "track_m": {"$ref": "#/definitions/dimension"},
+        "wheelbase_m": {"$ref": "#/definitions/dimension"},
+        "meters_per_count": {"$ref": "#/definitions/four"},
+        "wheel_radius_m": {"type": ["number", "null"], "minimum": 0.001, "maximum": 1},
+        "drive_ratio": {"type": ["number", "null"], "exclusiveMinimum": 0, "maximum": 10000},
+        "imu_vertical_axis": {"enum": [null, -3, -2, -1, 1, 2, 3]},
+        "gyro_bias_radps": {"type": ["number", "null"], "minimum": -1, "maximum": 1}
+      }
+    },
+    "control": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["linear_mps", "wheel_mps", "yaw_radps", "accel_mps2", "decel_mps2", "jerk_mps3", "kp", "ki", "max_duty", "max_feedback_mps"],
+      "properties": {
+        "linear_mps": {"$ref": "#/definitions/speed"},
+        "wheel_mps": {"$ref": "#/definitions/speed"},
+        "yaw_radps": {"$ref": "#/definitions/speed"},
+        "accel_mps2": {"$ref": "#/definitions/speed"},
+        "decel_mps2": {"$ref": "#/definitions/speed"},
+        "jerk_mps3": {"type": "number", "minimum": 0.01, "maximum": 20000},
+        "kp": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 100},
+        "ki": {"type": "number", "minimum": 0, "exclusiveMaximum": 1000},
+        "max_duty": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
+        "max_feedback_mps": {"$ref": "#/definitions/speed"}
+      }
+    },
+    "simulation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["radius_m", "gyro_bias_radps", "tau_s", "gain_mps", "deadband"],
+      "properties": {
+        "radius_m": {"$ref": "#/definitions/dimension"},
+        "gyro_bias_radps": {"type": "number", "minimum": -1, "maximum": 1},
+        "tau_s": {"$ref": "#/definitions/four"},
+        "gain_mps": {"$ref": "#/definitions/speed"},
+        "deadband": {"type": "number", "minimum": 0, "exclusiveMaximum": 1}
+      }
+    }
+  },
+  "definitions": {
+    "four": {"type": "array", "minItems": 4, "maxItems": 4, "items": {"type": "number", "minimum": 1e-8, "exclusiveMaximum": 1}},
+    "dimension": {"type": "number", "minimum": 0.001, "maximum": 10},
+    "speed": {"type": "number", "minimum": 0.001, "maximum": 20}
+  }
+}

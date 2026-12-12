@@ -73,6 +73,8 @@ def main():
             and board["routes"]["led"]["instance"] == "gpio.GPIO48", "LED")
     require(pins["sonar"]["trigger"] == TABLE["sonar.trig"]
             and pins["sonar"]["echo"] == TABLE["sonar.echo"], "sonar")
+    from profile import check
+    check()
     print("PASS V2 drawing, connector order, signs and disabled profile")
 
 

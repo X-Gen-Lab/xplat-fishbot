@@ -26,6 +26,37 @@ typedef struct {
     double meters_per_count[4];
 } fb_geometry_t;
 
+/** \brief           Per-wheel rate limits on the 100 Hz release grid. */
+enum { FB_PERIOD_US = 10000, FB_SMOOTH_MAX = 32 };
+typedef struct {
+    double linear_mps, yaw_radps, accel_mps2, decel_mps2, jerk_mps3;
+} fb_limits_t;
+
+typedef struct {
+    double history[FB_SMOOTH_MAX][4], ramp[4];
+    unsigned head, width;
+} fb_planner_t;
+
+/**
+ * \brief           Start a trajectory from rest, clearing all history.
+ * \param[out]      p: Exclusive storage, cleared even on failure.
+ * \param[in]       limits: Finite positive SI bounds for this trajectory.
+ * \return          False when limits cannot fit the fixed smoothing window.
+ */
+bool fb_plan_init(fb_planner_t* p, const fb_limits_t* limits);
+
+/**
+ * \brief           Advance a synchronized wheel trajectory by one release.
+ * \param[in,out]   p: Exclusive initialized state. Reset after withdrawal.
+ * \param[in]       g: Fixed wheel geometry, borrowed for this step.
+ * \param[in]       limits: Immutable limits used at initialization.
+ * \param[in]       cmd: Desired body velocity in m/s and rad/s.
+ * \param[out]      target: Four m/s references, cleared on rejection.
+ * \return          False for invalid input. Never use for emergency stopping.
+ */
+bool fb_plan_step(fb_planner_t* p, const fb_geometry_t* g,
+                  const fb_limits_t* limits, fb_planar_t cmd, double target[4]);
+
 /**
  * \brief           Limit a body command uniformly across all four wheels.
  * \param[in]       g: Immutable geometry. No arguments may alias.

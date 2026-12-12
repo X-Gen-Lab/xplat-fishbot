@@ -16,7 +16,7 @@ def run(*args):
 def check(nexus):
     c_files = []
     cmake = []
-    for folder in ("components", "ports", "src", "tests", "integrations", "ros2"):
+    for folder in ("components", "ports", "src", "tests", "integrations", "ros2", "simulation"):
         for p in sorted((ROOT / folder).rglob("*")):
             name = p.relative_to(ROOT).as_posix()
             if name == "ports/esp_idf/private/board_pins.h":
