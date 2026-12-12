@@ -19,6 +19,31 @@ from fishbot_interfaces.msg import Feedback, DriveCommand, Permit
 IDLE, ARMED, RUN = 1, 2, 3
 ZERO = (0., 0., 0.)
 LATEST = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
+PLANAR = (0, 1, 5)
+FLOAT32_MAX = float.fromhex('0x1.fffffep+127')
+
+
+def covariance(values):
+    """Embed a row-major x/y/yaw covariance without claiming z, roll or pitch."""
+    result = [0.] * 36
+    for i in (2, 3, 4):
+        result[7 * i] = 1.e6
+    for i, row in enumerate(PLANAR):
+        for j, col in enumerate(PLANAR):
+            result[6 * row + col] = float(values[3 * i + j])
+    return result
+
+
+def valid_covariance(values):
+    if not all(map(isfinite, values)):
+        return False
+    a, b, c, d, e, f, g, h, i = map(float, values)
+    # Check principal minors, allowing float32 rounding on the determinant.
+    if not (a >= 0 and e >= 0 and i >= 0 and a + e + i > 0
+            and b == d and c == g and f == h):
+        return False
+    return (b*b <= a*e * 1.000001 and c*c <= a*i * 1.000001 and f*f <= e*i * 1.000001
+            and a*e*i * 1.000001 + 2*b*c*f >= a*f*f + e*c*c + i*b*b)
 
 
 def mono():
@@ -31,6 +56,12 @@ def utc():
 
 def stamp(us):
     return Time(nanoseconds=us * 1000).to_msg()
+
+
+def source_us(stamp):
+    if stamp.sec < 0 or stamp.nanosec >= 1000000000:
+        return 0
+    return stamp.sec * 1000000 + stamp.nanosec // 1000
 
 
 class Bridge(Node):
@@ -54,6 +85,8 @@ class Bridge(Node):
         for name in ('teleop', 'nav'):
             self.create_subscription(Twist, '/' + name + '/cmd_vel',
                                      lambda t, src=name: self.command(src, t), LATEST)
+        if not self.nav_ready:
+            self.create_subscription(Twist, '/cmd_vel', lambda t: self.command('standard', t), LATEST)
         self.create_subscription(Feedback, '/fishbot/status', self.feedback, LATEST)
         self.create_subscription(LaserScan, '/scan', self.scan, LATEST)
         self.create_subscription(TFMessage, '/tf', self.transforms, 10)
@@ -67,9 +100,9 @@ class Bridge(Node):
     def scan(self, scan):
         if self.source == 'nav' and not self.nav_ok():
             self.stop()
-        valid = any(isfinite(x) and scan.range_min <= x <= scan.range_max for x in scan.ranges)
-        self.scan_at = (Time.from_msg(scan.header.stamp).nanoseconds // 1000
-                        if valid and scan.header.frame_id == 'laser' else 0)
+        valid = (0 <= scan.range_min < scan.range_max and isfinite(scan.range_max)
+                 and any(isfinite(x) and scan.range_min <= x <= scan.range_max for x in scan.ranges))
+        self.scan_at = source_us(scan.header.stamp) if valid and scan.header.frame_id == 'laser' else 0
         if self.source == 'nav' and not self.nav_ok():
             self.stop()
 
@@ -78,14 +111,22 @@ class Bridge(Node):
             self.stop()
         for t in msg.transforms:
             if t.header.frame_id == 'map' and t.child_frame_id == 'odom':
-                self.map_at = Time.from_msg(t.header.stamp).nanoseconds // 1000
+                position, q = t.transform.translation, t.transform.rotation
+                timestamp = source_us(t.header.stamp)
+                valid = (all(map(isfinite, (position.x, position.y, position.z)))
+                         and abs(q.x*q.x + q.y*q.y + q.z*q.z + q.w*q.w - 1) < 1.e-3)
+                # AMCL and SLAM Toolbox may post-date TF by their transform tolerance.
+                # Never extend the age limit by counting that time as future health.
+                now = utc()
+                self.map_at = min(now, timestamp) if valid and timestamp <= now + 100000 else 0
                 if self.source == 'nav' and not self.nav_ok():
                     self.stop()
 
     @staticmethod
     def valid_odom(frame):
         return (frame is not None and frame.odom_valid
-                and all(map(isfinite, (*frame.pose, *frame.twist))))
+                and all(map(isfinite, (*frame.pose, *frame.twist)))
+                and valid_covariance(frame.pose_cov) and valid_covariance(frame.twist_cov))
 
     def nav_ok(self):
         return (self.nav_ready and self.recent(self.scan_at, 300000)
@@ -93,12 +134,13 @@ class Bridge(Node):
 
     def command(self, src, twist):
         v = (twist.linear.x, twist.linear.y, twist.angular.z)
-        if not all(map(isfinite, v)) or any((twist.angular.x, twist.angular.y, twist.linear.z)):
+        if (not all(abs(x) <= FLOAT32_MAX for x in v)
+                or any((twist.angular.x, twist.angular.y, twist.linear.z))):
             self.frames.pop(src, None)
             if self.source == src:
                 self.stop()
             return
-        if self.source == 'nav' and src == 'teleop':
+        if self.source == 'nav' and src != 'nav':
             self.stop()
         now = mono()
         if self.source == src:
@@ -113,7 +155,8 @@ class Bridge(Node):
 
     def healthy(self):
         f = self.state
-        return (f and f.session_id and f.commissioned and mono() - self.status_at < 150000
+        return (f and f.session_id and f.commissioned and not f.faults
+                and 0 <= mono() - self.status_at < 150000
                 and self.recent(f.sample_us, 200000))
 
     def stop(self):
@@ -134,9 +177,10 @@ class Bridge(Node):
             res.success, res.message = True, 'revoke sent, check disabled in /fishbot/status'
             return res
         f = self.state
-        src = next((s for s in ('teleop', 'nav') if self.fresh(s)), None)
+        src = next((s for s in ('teleop', 'standard', 'nav') if self.fresh(s)), None)
         if (self.revoking or self.source or not self.healthy() or not f.disabled or f.state != IDLE
                 or not f.idle_token or not src or self.frames[src][2] != ZERO
+                or max(self.request, f.request_id) >= 2**64 - 1
                 or (src == 'nav' and not self.nav_ok())):
             res.success, res.message = False, 'requires commissioned idle, fresh zero and source health'
             return res
@@ -154,7 +198,7 @@ class Bridge(Node):
             return
         if not self.source:
             return
-        if not self.healthy() or (self.source == 'nav' and not self.nav_ok()):
+        if not self.healthy() or self.seq >= 2**64 - 1 or (self.source == 'nav' and not self.nav_ok()):
             self.stop()
             return
         if not self.epoch:
@@ -214,7 +258,8 @@ class Bridge(Node):
                 self.frames.clear()
             elif f.state != IDLE:
                 self.stop()
-        if self.valid_odom(f) and f.sample_us >= self.last_odom + 50000:
+        # Preserve every valid source stamp. SLAM needs the transform at scan time.
+        if self.valid_odom(f) and f.sample_us > self.last_odom:
             self.publish_odom(f)
             self.last_odom = f.sample_us
         if (not f.imu_status and f.imu_seq != self.last_imu and self.recent(f.imu_us, 100000)
@@ -241,6 +286,8 @@ class Bridge(Node):
                 self.stop()
             return
         odom, tf = Odometry(), TransformStamped()
+        odom.pose.covariance = covariance(f.pose_cov)
+        odom.twist.covariance = covariance(f.twist_cov)
         odom.header.stamp, odom.header.frame_id, odom.child_frame_id = stamp(f.sample_us), 'odom', 'base_link'
         x, y, yaw = map(float, f.pose)
         odom.pose.pose.position.x, odom.pose.pose.position.y = x, y

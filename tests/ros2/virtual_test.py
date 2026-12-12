@@ -1,0 +1,83 @@
+"""Diagnostics-only isolation, then an X-roller lateral move on the C simulator."""
+from contextlib import contextmanager
+import os
+import signal
+import subprocess
+import time
+
+import rclpy
+from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus
+from fishbot_interfaces.msg import Feedback
+from geometry_msgs.msg import Twist
+from rclpy.qos import qos_profile_sensor_data as best
+from sensor_msgs.msg import JointState, Range
+from std_srvs.srv import SetBool
+
+assert os.environ['ROS_LOCALHOST_ONLY'] == '1' and 1 <= int(os.environ['ROS_DOMAIN_ID']) <= 101
+
+
+@contextmanager
+def graph(*args):
+    child = subprocess.Popen(['ros2', 'launch', 'fishbot_bringup', 'robot.launch.py', *args],
+                             start_new_session=True)
+    try:
+        yield
+    finally:
+        child.send_signal(signal.SIGINT)
+        try:
+            child.wait(timeout=8)
+        except subprocess.TimeoutExpired:
+            os.killpg(child.pid, signal.SIGTERM)
+            child.wait(timeout=3)
+        assert child.returncode in (0, 130, -signal.SIGINT)
+
+
+def until(predicate, seconds, publish=None):
+    deadline = time.monotonic() + seconds
+    next_command = 0.
+    while not predicate():
+        now = time.monotonic()
+        assert now < deadline, (predicate, state[-1:])
+        if publish is not None and now >= next_command:
+            velocity.publish(publish)
+            next_command = now + .025
+        rclpy.spin_once(node, timeout_sec=.005)
+
+
+rclpy.init()
+node = rclpy.create_node('fishbot_modes_qa')
+reports, state, wheels, ranges = [], [], [], []
+node.create_subscription(DiagnosticArray, '/diagnostics', reports.append, best)
+with graph('mode:=diagnostics'):
+    until(lambda: len(reports) >= 3, 8.)
+    assert reports[-1].status[0].level == DiagnosticStatus.STALE
+    assert not node.count_publishers('/fishbot/drive') and not node.count_publishers('/fishbot/permit')
+    assert '/fishbot/enable' not in dict(node.get_service_names_and_types())
+    print('PASS read-only diagnostics launches without any command publisher or enable service')
+
+node.create_subscription(Feedback, '/sim/fishbot/status', state.append, best)
+node.create_subscription(JointState, '/joint_states', wheels.append, best)
+node.create_subscription(Range, '/range', ranges.append, best)
+enable = node.create_client(SetBool, '/sim/fishbot/enable')
+velocity = node.create_publisher(Twist, '/cmd_vel', 1)
+with graph('mode:=simulation', 'mecanum:=true'):
+    zero = Twist()
+    until(lambda: state and ranges and wheels and 40 < state[-1].cycle % 200 < 160
+          and enable.service_is_ready() and velocity.get_subscription_count(), 10., zero)
+    assert state[-1].disabled and state[-1].imu_fused and 1.8 < ranges[-1].range < 1.9
+    ready = time.monotonic() + .08
+    until(lambda: time.monotonic() >= ready, 1., zero)
+    request = enable.call_async(SetBool.Request(data=True))
+    until(request.done, 2., zero)
+    assert request.result().success and 'standard' in request.result().message
+    until(lambda: state[-1].state in (2, 3), 1., zero)
+    left = Twist()
+    left.linear.y = .08
+    until(lambda: state[-1].pose[1] > .055, 3., left)
+    assert abs(state[-1].pose[0]) < .01 and state[-1].state == 3
+    assert tuple(v > 0 for v in wheels[-1].position) == (False, True, True, False)
+    until(lambda: state[-1].disabled and not state[-1].arm_epoch, 1.)
+    assert all(f.faults == 0 for f in state)
+    print('PASS standard cmd_vel, X-roller strafe, fused gyro, virtual range, wheels and source expiry')
+node.destroy_node()
+rclpy.shutdown()

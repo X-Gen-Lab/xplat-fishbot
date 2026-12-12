@@ -8,26 +8,31 @@ import time
 import rclpy
 from rclpy.qos import qos_profile_sensor_data as best
 from geometry_msgs.msg import Twist
+from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus
 from sensor_msgs.msg import Imu, Range
 from nav_msgs.msg import Odometry
 from std_srvs.srv import SetBool
 from tf2_msgs.msg import TFMessage
 from fishbot_interfaces.msg import Feedback, DriveCommand, Permit
 
-assert os.environ['ROS_LOCALHOST_ONLY'] == '1' and os.environ['ROS_DOMAIN_ID'] == '81'
+assert os.environ['ROS_LOCALHOST_ONLY'] == '1' and 1 <= int(os.environ['ROS_DOMAIN_ID']) <= 101
 rclpy.init()
 node = rclpy.create_node('fishbot_qa')
 status = node.create_publisher(Feedback, '/fishbot/status', best)
 manual = node.create_publisher(Twist, '/teleop/cmd_vel', 1)
 nav = node.create_publisher(Twist, '/nav/cmd_vel', 1)
 motion, auth, odom, imu, sonar, tf = [], [], [], [], [], []
+reports = []
 for typ, topic, target in [(DriveCommand, '/fishbot/drive', motion), (Permit, '/fishbot/permit', auth),
                            (Odometry, '/odom', odom), (Imu, '/imu/data_raw', imu),
-                           (Range, '/range', sonar), (TFMessage, '/tf', tf)]:
+                           (Range, '/range', sonar), (TFMessage, '/tf', tf),
+                           (DiagnosticArray, '/diagnostics', reports)]:
     node.create_subscription(typ, topic, target.append, best)
 service = node.create_client(SetBool, '/fishbot/enable')
 child = subprocess.Popen(['ros2', 'launch', 'fishbot_bringup', 'robot.launch.py'], start_new_session=True)
+covariance = [.02, .001, 0., .001, .01, .002, 0., .002, .005]
 frame = Feedback(session_id=9, state=1, idle_token=123, disabled=True, commissioned=False,
+                 pose_cov=covariance, twist_cov=covariance,
                  odom_valid=True, pose=[1., 2., math.pi/2], range_m=.5)
 zero = Twist()
 move = Twist()
@@ -62,8 +67,11 @@ try:
     pump(.45, zero)
     assert odom and tf and imu and sonar
     assert odom[-1].child_frame_id == 'base_link' and odom[-1].pose.pose.position.x == 1
+    assert odom[-1].pose.covariance[14] == 1.e6
+    assert abs(odom[-1].twist.covariance[11] - .002) < 1.e-6
     assert imu[-1].orientation_covariance[0] == -1 and abs(sonar[-1].range - .5) < .001
     assert not access(True)
+    assert reports and reports[-1].status[0].level == DiagnosticStatus.WARN
     print('PASS ROS installed launch, odometry, TF, IMU, Range and disabled default')
     frame.commissioned = True
     pump(.1, move)
@@ -106,6 +114,14 @@ try:
     assert lengths == tuple(map(len, (imu, sonar, odom, motion)))
     assert access(False)
     print('PASS ROS new session rejects stale motion, invalid sensors and odometry suppressed')
+    frame.state, frame.faults = 5, 1
+    pump(.25)
+    assert reports[-1].status[0].level == DiagnosticStatus.ERROR
+    assert not access(True)
+    pump(.35, send=False)
+    assert reports[-1].status[0].level == DiagnosticStatus.STALE
+    assert ('faults', '1') in [(kv.key, kv.value) for kv in reports[-1].status[0].values]
+    print('PASS diagnostic observation, fault and stale states with preserved fault count')
 finally:
     child.send_signal(signal.SIGINT)
     try:

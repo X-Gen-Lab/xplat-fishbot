@@ -7,10 +7,36 @@ mkdir -p "$out"
 [[ -z "$(ls -A "$out")" ]] || { echo "Expected empty ROS output" >&2; exit 1; }
 cd "$out"
 source /opt/ros/humble/setup.bash
-export ROS_DOMAIN_ID=81 ROS_LOCALHOST_ONLY=1 PYTHONDONTWRITEBYTECODE=1
+export ROS_DOMAIN_ID=${FISHBOT_ROS_DOMAIN:-81} ROS_LOCALHOST_ONLY=1 PYTHONDONTWRITEBYTECODE=1
+[[ "$ROS_DOMAIN_ID" =~ ^([1-9][0-9]?|10[01])$ ]] || {
+  echo "Use an isolated ROS domain from 1 to 101" >&2; exit 1;
+}
+ros2 pkg prefix nav2_bringup
+ros2 pkg prefix slam_toolbox
 colcon build --base-paths "$root/ros2/src" --cmake-args -DBUILD_TESTING=OFF
 source install/setup.bash
+python3 - <<'PY'
+import hashlib
+from pathlib import Path
+import xml.etree.ElementTree as ET
+from ament_index_python.packages import get_packages_with_prefixes
+
+with Path('ros-packages.tsv').open('w', encoding='utf-8') as output:
+    print('name\tversion\tpackage_xml_sha256', file=output)
+    for name, prefix in sorted(get_packages_with_prefixes().items()):
+        manifest = Path(prefix) / 'share' / name / 'package.xml'
+        if not manifest.is_file():
+            raise ValueError(f'Missing installed package manifest for {name}')
+        data = manifest.read_bytes()
+        version = ET.fromstring(data).findtext('version')
+        print(name, version, hashlib.sha256(data).hexdigest(), sep='\t', file=output)
+        if name in {'nav2_bringup', 'slam_toolbox', 'rclpy', 'rclcpp', 'rosidl_default_generators',
+                    'rmw_fastrtps_cpp', 'robot_state_publisher', 'fishbot_interfaces', 'fishbot_bringup'}:
+            print(name, version)
+PY
 ros2 interface show fishbot_interfaces/msg/Feedback
 ros2 launch fishbot_bringup robot.launch.py --show-args
 python3 "$root/tests/ros2/bridge_test.py"
+python3 "$root/tests/ros2/virtual_test.py"
 python3 "$root/tests/ros2/ros_test.py"
+python3 "$root/tests/ros2/navigation_test.py"

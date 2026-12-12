@@ -4,15 +4,28 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'ros2/src/fishbot_bringup'))
 import bridge as b
+from rclpy.serialization import serialize_message, deserialize_message
 
 clock = 1000000
 b.mono = lambda: clock
 b.utc = lambda: clock + 1700000000000000
+COV = [.001, 0., .0001, 0., .002, 0., .0001, 0., .003]
+
+for cls, size in ((b.Permit, 52), (b.DriveCommand, 52), (b.Feedback, 272)):
+    msg = cls(session_id=42)
+    if cls is b.Feedback:
+        msg.pose_cov = COV
+        msg.twist_cov = COV
+        msg.imu_fused = True
+    data = serialize_message(msg)
+    assert len(data) == size and deserialize_message(data, cls) == msg
+    print(f'PASS {cls.__name__} fixed-size CDR {len(data)} B including header, round trip')
 
 
 class Record(list):
     def publish(self, msg):
         self.append(msg)
+    sendTransform = publish
 
 
 def feedback(state=1, token=85, delay=0, odom=False):
@@ -21,7 +34,7 @@ def feedback(state=1, token=85, delay=0, odom=False):
     f = b.Feedback(state=state, session_id=45, cycle=cycle, idle_token=token if state == 1 else 0,
                    sample_us=b.utc()-delay, commissioned=True, disabled=state != 3,
                    arm_epoch=7 if state in (2, 3) else 0, request_id=node.request,
-                   imu_status=1, sonar_status=1, odom_valid=odom)
+                   imu_status=1, sonar_status=1, odom_valid=odom, pose_cov=COV, twist_cov=COV)
     node.feedback(f)
 
 
@@ -36,6 +49,8 @@ def fresh():
     node.revoking = node.nav_ready = False
     node.drives = Record()
     node.permits = Record()
+    node.odom = Record()
+    node.tf = Record()
     cycle = 0
     clock += 1000000
     feedback()
@@ -120,8 +135,17 @@ node.feedback(b.Feedback(session_id=99, sample_us=b.utc(), cycle=1,
 assert node.revoking and node.state.session_id == 99
 node.feedback(previous)
 assert node.state.session_id == 99 and node.revoking
-assert not b.Bridge.valid_odom(b.Feedback(odom_valid=True, pose=[1., 0., float('nan')]))
-assert not b.Bridge.valid_odom(b.Feedback(odom_valid=True, twist=[float('inf'), 0., 0.]))
+healthy = dict(odom_valid=True, pose_cov=COV, twist_cov=COV)
+assert not b.Bridge.valid_odom(b.Feedback(**healthy, pose=[1., 0., float('nan')]))
+assert not b.Bridge.valid_odom(b.Feedback(**healthy, twist=[float('inf'), 0., 0.]))
+assert b.Bridge.valid_odom(b.Feedback(**healthy))
+assert b.covariance(COV)[5] == b.covariance(COV)[30] == COV[2]
+for values in ([0.] * 9, [-1., *COV[1:]], [float('nan'), *COV[1:]],
+               [.001, 0., 1., 0., .002, 0., 1., 0., .003],
+               [1., .8, .8, .8, 1., -.8, .8, -.8, 1.]):
+    assert not b.valid_covariance(values)
+    assert not b.Bridge.valid_odom(b.Feedback(odom_valid=True, twist_cov=COV, pose_cov=values))
+print('PASS ROS covariance expansion, malformed and indefinite covariance rejection')
 print('PASS delayed previous session cannot replace the new one, non-finite pose and twist rejected')
 
 
@@ -143,3 +167,38 @@ for invalid_nav in (True, False):
     node.tick()
     assert node.revoking and not node.drives and not node.permits[-1].enable
 print('PASS ROS transient odometry loss and intervening feedback expiry both revoke')
+
+fresh()
+feedback(2)
+node.seq = 2**64 - 1
+speed()
+assert node.revoking and not node.drives
+fresh()
+node.stop()
+clock += 10000
+feedback(token=91)
+node.state.request_id = 2**64 - 1
+node.command('standard', b.Twist())
+assert not node.enable(b.SetBool.Request(data=True), b.SetBool.Response()).success
+node.state.request_id = 6
+node.state.faults = 1
+assert not node.enable(b.SetBool.Request(data=True), b.SetBool.Response()).success
+print('PASS ROS exhausted sequence and request counters, inconsistent idle fault count')
+
+for out_of_range in (1.e100, -1.e100, float('nan'), float('inf')):
+    fresh()
+    feedback(2)
+    invalid = b.Twist()
+    invalid.linear.x = out_of_range
+    node.command('teleop', invalid)
+    node.tick()
+    assert node.revoking and not node.drives
+print('PASS non-finite and float32-overflowing Twist revoke before serialization')
+
+fresh()
+feedback(2, odom=True)
+clock += 20000
+feedback(2, odom=True)
+assert len(node.odom) == len(node.tf) == 2
+assert all(o.header == t.header for o, t in zip(node.odom, node.tf))
+print('PASS every 50 Hz odometry sample and TF share an identical acquisition stamp')

@@ -1,0 +1,76 @@
+# ROS 2 Humble 主机图
+
+主机包从完整产品检出构建。`fishbot_interfaces` 生成两端共用的三种定长消息，
+`fishbot_bringup` 安装桥、诊断、参考模型、导航入口和虚拟底盘。建图、导航
+和生命周期由系统的 SLAM Toolbox 与 Nav2 提供。车体只有一套静态传感器描述，
+轮位由[产品配置](../config/product.json)生成。未取得机械标定时，参考模型
+只适合可视化。模拟半径、尺寸和噪声不代表实物。
+
+## 本机运行
+
+使用独立 Ubuntu 22.04 终端，不加载 IDF 环境。准备构建工具、CMake、
+`python3-colcon-common-extensions`、`python3-jsonschema`、Humble ROS Base、
+`ros-humble-rosidl-default-generators`、`ros-humble-robot-state-publisher`、
+`ros-humble-tf2-ros-py`、`ros-humble-diagnostic-msgs`、
+`ros-humble-nav2-bringup`、`ros-humble-slam-toolbox` 和
+[清单依赖](../ros2/src/fishbot_bringup/package.xml)。从仓库根运行。
+
+```bash
+out=$(mktemp -d)
+FISHBOT_ROS_DOMAIN=81 bash scripts/ros_check.sh "$out"
+source /opt/ros/humble/setup.bash
+source "$out/install/setup.bash"
+export ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=81
+ros2 launch fishbot_bringup robot.launch.py mode:=simulation stack:=navigation
+```
+
+选用空闲独立域 1–101。全部仿真节点使用同一域，其他终端也需加载相同环境。
+脚本将所选环境中 ROS 包版本与清单摘要写入 `$out/ros-packages.tsv`。
+测试启动安装后的节点，验证只读诊断、麦轮横移、未签收拒绝、过期撤销与传感器失效，再用
+虚拟底盘的激光和里程建立地图，调用 Nav2 的 `NavigateToPose` 并检查运动和撤销。
+目标为地图 x=0.55 m，Nav2 的平面位置容差为 0.12 m，另用里程独立检查
+距该目标不超过 0.13 m。该调用经过真实本机 DDS，未经过无线电或 micro-ROS Agent。
+
+| 启动参数 | 运行职责 |
+|---|---|
+| `mode:=bridge` | 主机桥、只读诊断和模型。标准 `/cmd_vel` 与 `/teleop/cmd_vel` 作为独立来源，单次许可只选其一 |
+| `mode:=diagnostics` | 仅读取 `/fishbot/status` 并发布 `/diagnostics`，不提供许可服务 |
+| `mode:=simulation` | 本机 C 控制器与虚拟底盘，默认差速。可选 `mecanum:=true`。所有板端协议与许可服务移至 `/sim/fishbot/*` |
+| `mode:=simulation stack:=mapping` | 6 m 方形虚拟房间、平面激光、SLAM Toolbox，使用单独的[建图参数](../ros2/src/fishbot_bringup/config/virtual_slam.yaml) |
+| `mode:=simulation stack:=navigation` | 在同一在线地图上启动 Nav2，`/cmd_vel` 归导航来源。前向速度上限 0.10 m/s，转速上限 0.60 rad/s |
+| `mode:=mapping` | 需要独立测量的 `model`、`params` 和 `calibrated:=true`。使用真实激光及 SLAM Toolbox |
+| `mode:=navigation` | 同上，另需已验地图 YAML 的 `map` 路径。Nav2 启动定位与规划，`/cmd_vel` 归导航来源 |
+
+仿真图拒绝实物参数、默认域及非本机传输。实物建图与导航拒绝仓内参考模型。
+`calibrated` 仅声明主机外参的来源，不能授权电机。当前固件拒绝驱动。不要在
+同一 DDS 域同时运行仿真和实物图，也不要将虚拟协议重映射到实物接口。
+
+## 协议与时间
+
+主机桥是每个图中唯一发布 `odom → base_link` 的节点。机器人状态发布器拥有
+车体到各传感器和车轮的变换。实物参考图的车轮固定，模拟车轮按 C 模型轴距
+和轮径计算关节角。SLAM Toolbox 或地图定位负责 `map → odom`，两者互斥。
+主机没有第二次融合。所有坐标使用 SI，前、左、上为 x、y、z 正轴。
+
+| 话题或服务 | 类型与 QoS | 合同 |
+|---|---|---|
+| `/fishbot/enable` | SetBool，可靠 | true 需要新鲜的零速、已签收、禁能和 IDLE 令牌。成功仅代表申请已发出，需要匹配 ARMED 确认。false 立即请求撤销 |
+| `/fishbot/permit` | Permit，可靠，发布深度 1 | 申请携带会话与请求号。重复撤销直到观察到更新的禁能、清除许可且进入 STOP、FAULT 或换令牌的 IDLE |
+| `/fishbot/drive` | DriveCommand，尽力，深度 1 | 申请后需要新速度帧，每 50 ms 至多发送一次，TTL 上限 250 ms，不重复续租旧帧 |
+| `/fishbot/status` | Feedback，尽力，桥深度 1 | 每 20 ms 至多一次。150 ms 未收到或采样年龄达 200 ms 时撤销 |
+| `/cmd_vel`、`/teleop/cmd_vel` | Twist，尽力，订阅深度 1 | 无时间戳，以本机接收时间为限，150 ms 断流撤销。手动输入打断导航，必须重新申请 |
+| `/odom`、`/tf` | Odometry、TFMessage，可靠 | 新鲜有效里程，位置 m、角度 rad、速度 m/s 与 rad/s。平面协方差按 x、y、yaw 行主序嵌入 ROS 6×6，未观测轴方差设为 10⁶。无效协方差停止发布 |
+| `/imu/data_raw`、`/range` | Imu、Range，尽力，深度 1 | 源时刻、设备坐标、m/s²、rad/s、m。未提供姿态，原始噪声未知。重复或失效样本停发 |
+| `/joint_states`、`/scan` | JointState、LaserScan，仿真可靠 | 仿真 50 Hz 车轮弧度和角速率、10 Hz 全周光束。实物图需要外部激光，当前不发布实物关节位置 |
+| `/diagnostics` | DiagnosticArray，可靠，深度 5 | 10 Hz 只读快照。失联标记 STALE 并保留最后观测的故障数 |
+
+导航还要求有效里程、300 ms 内的新鲜激光、500 ms 内的地图定位。定位的 TF
+允许最多 100 ms 的发布前推，超前量不延长有效期。实物 AMCL 的
+`transform_tolerance` 应在此限度内。ROS 桥使用 UTC 微秒表示跨进程采样时刻，
+本机看门使用单调时间。虚拟设备按每次 10 ms 固定步进，DDS 封装按发布时刻
+换算传感器年龄。此图受宿主调度影响，确定性重放以无 DDS 的 SIL 场景为准。
+
+V3 的 Feedback 追加两组 3×3 协方差和融合标记。两端需从同一修订重新编译。
+Humble CDR 含封装头的消息长度由测试核对。反馈 272 B，许可及驱动各 52 B。
+50 Hz 反馈和 20 Hz 控制分别对应 13.6 与 1.04 kB/s 的序列化载荷上限。
+这些数值不含协议开销、重传或发现流量。

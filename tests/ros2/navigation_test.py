@@ -1,0 +1,131 @@
+"""Exercise a real local SLAM and Nav2 graph against the C production loop."""
+import os
+import math
+import signal
+import subprocess
+import time
+
+import rclpy
+from action_msgs.msg import GoalStatus
+from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus
+from fishbot_interfaces.msg import DriveCommand, Feedback, Permit
+from geometry_msgs.msg import Twist
+from nav2_msgs.action import NavigateToPose
+from nav_msgs.msg import OccupancyGrid, Odometry
+from rclpy.action import ActionClient
+from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data as best
+from sensor_msgs.msg import JointState, LaserScan
+from std_srvs.srv import SetBool, Trigger
+from tf2_msgs.msg import TFMessage
+
+assert os.environ['ROS_LOCALHOST_ONLY'] == '1' and 1 <= int(os.environ['ROS_DOMAIN_ID']) <= 101
+launch = ['ros2', 'launch', 'fishbot_bringup', 'robot.launch.py']
+for arguments in (['mode:=simulation', 'calibrated:=true'],
+                  ['mode:=navigation', 'calibrated:=true'], ['mode:=mapping']):
+    bad = subprocess.run(launch + arguments, capture_output=True, text=True, timeout=10)
+    assert bad.returncode and ('never accepts physical' in bad.stdout + bad.stderr
+                               or 'require measured' in bad.stdout + bad.stderr)
+print('PASS launch refuses mixed calibration and missing measured extrinsics', flush=True)
+
+rclpy.init()
+node = rclpy.create_node('fishbot_navigation_qa')
+state, diag, odom, scan, joints, grid, motion, leakage = [], [], [], [], [], [], [], []
+edges = {}
+for msg, topic, dest in [(Feedback, '/sim/fishbot/status', state),
+                         (DriveCommand, '/sim/fishbot/drive', motion),
+                         (Feedback, '/fishbot/status', leakage),
+                         (DriveCommand, '/fishbot/drive', leakage),
+                         (Permit, '/fishbot/permit', leakage),
+                         (Odometry, '/odom', odom), (LaserScan, '/scan', scan),
+                         (JointState, '/joint_states', joints), (OccupancyGrid, '/map', grid)]:
+    node.create_subscription(msg, topic, dest.append, best)
+node.create_subscription(DiagnosticArray, '/diagnostics',
+                         lambda a: diag.extend(s for s in a.status if s.name == 'fishbot/chassis'), best)
+
+
+def transforms(msg):
+    for frame in msg.transforms:
+        edges.setdefault(frame.child_frame_id, set()).add(frame.header.frame_id)
+
+
+node.create_subscription(TFMessage, '/tf', transforms, 20)
+node.create_subscription(TFMessage, '/tf_static', transforms, QoSProfile(
+    depth=10, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+control = node.create_client(SetBool, '/sim/fishbot/enable')
+active = node.create_client(Trigger, '/lifecycle_manager_navigation/is_active')
+nav = ActionClient(node, NavigateToPose, '/navigate_to_pose')
+zero = node.create_publisher(Twist, '/cmd_vel', 1)
+commanded = []
+node.create_subscription(Twist, '/cmd_vel',
+                         lambda v: commanded.append(v) if v.linear.x > 0 else None, best)
+child = subprocess.Popen(launch + ['mode:=simulation', 'stack:=navigation'], start_new_session=True)
+
+
+def pump(check, deadline_s, idle=False):
+    deadline = time.monotonic() + deadline_s
+    next_zero = 0.
+    while not check():
+        now = time.monotonic()
+        assert now < deadline, (check, edges, len(grid), len(diag), len(odom), state[-1:])
+        assert child.poll() is None and not leakage
+        if idle and not commanded and now >= next_zero:
+            zero.publish(Twist())
+            next_zero = now + .03
+        rclpy.spin_once(node, timeout_sec=.005)
+
+
+def result(future, timeout=3., idle=False):
+    pump(future.done, timeout, idle)
+    return future.result()
+
+
+try:
+    pump(lambda: state and diag and odom and scan and joints and grid
+         and {'base_link', 'odom', 'laser', 'wheel_fl', 'imu_link', 'sonar_link'} <= edges.keys()
+         and active.service_is_ready() and control.service_is_ready(), 35.)
+    assert not leakage and state[-1].disabled and not motion
+    assert joints[-1].name == ['hub_fl', 'hub_fr', 'hub_rl', 'hub_rr']
+    assert diag[-1].level == DiagnosticStatus.OK and diag[-1].hardware_id == 'fishbot_simulation'
+    assert edges['odom'] == {'map'} and edges['base_link'] == {'odom'}
+    assert all(edges[k] == {'base_link'} for k in ('laser', 'imu_link', 'sonar_link', 'wheel_fl'))
+    assert len(scan[-1].ranges) == 360 and grid[-1].info.width > 80
+    assert 0 in grid[-1].data and max(grid[-1].data) > 0
+    pump(lambda: nav.server_is_ready() and result(active.call_async(Trigger.Request())).success, 25.)
+    print('PASS installed physical-topic isolation, diagnostics, wheel TF, SLAM map and Nav2 active',
+          flush=True)
+
+    # Allow a complete quiet interval before requesting the current idle token.
+    ready = time.monotonic() + .25
+    pump(lambda: time.monotonic() >= ready and 25 < state[-1].cycle % 200 < 170, 2., idle=True)
+    reply = result(control.call_async(SetBool.Request(data=True)), idle=True)
+    assert reply.success and 'nav' in reply.message, reply
+    pump(lambda: state[-1].state in (2, 3), 2., idle=True)
+    goal = NavigateToPose.Goal()
+    goal.pose.header.frame_id = 'map'
+    goal.pose.header.stamp = node.get_clock().now().to_msg()
+    goal.pose.pose.position.x = .55
+    goal.pose.pose.orientation.w = 1.
+    handle = result(nav.send_goal_async(goal), idle=True)
+    assert handle.accepted
+    outcome = result(handle.get_result_async(), 25., idle=True)
+    assert outcome.status == GoalStatus.STATUS_SUCCEEDED, (outcome, state[-1:])
+    assert commanded and any(m.vx > .02 for m in motion)
+    assert any(max(j.velocity) > .1 for j in joints)
+    position = odom[-1].pose.pose.position
+    # Independently compare motion even if the action reports success after TF loss.
+    assert math.hypot(position.x - .55, position.y) <= .13 and not leakage, (position, state[-1:])
+    assert all(f.faults == 0 for f in state)
+    assert result(control.call_async(SetBool.Request(data=False))).success
+    pump(lambda: state[-1].disabled and not state[-1].arm_epoch, 2.)
+    print(f'PASS Nav2 NavigateToPose goal 0.55 m, odom {odom[-1].pose.pose.position.x:.3f} m, '
+          f'{len(motion)} drive frames, revoked, no hardware-topic traffic', flush=True)
+finally:
+    child.send_signal(signal.SIGINT)
+    try:
+        child.wait(timeout=15)
+    except subprocess.TimeoutExpired:
+        os.killpg(child.pid, signal.SIGTERM)
+        child.wait(timeout=5)
+    node.destroy_node()
+    rclpy.shutdown()
+    assert child.returncode in (0, 130, -signal.SIGINT), child.returncode

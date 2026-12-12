@@ -1,17 +1,25 @@
 <?xml version="1.0"?>
 <package format="3">
   <name>fishbot_bringup</name>
-  <version>0.1.0</version>
-  <description>Four wheel ROS 2 host bridge and reference frames</description>
+  <version>3.0.0</version>
+  <description>Four-wheel host bridge, diagnostics and production C simulation</description>
   <maintainer email="maintainer@example.invalid">FishBot application team</maintainer>
   <license>NOASSERTION</license>
   <buildtool_depend>ament_cmake</buildtool_depend>
+  <build_depend>python3-jsonschema</build_depend>
   <depend>fishbot_interfaces</depend>
+  <depend>rclcpp</depend>
+  <depend>sensor_msgs</depend>
+  <exec_depend>diagnostic_msgs</exec_depend>
   <exec_depend>rclpy</exec_depend>
   <exec_depend>std_srvs</exec_depend>
   <exec_depend>geometry_msgs</exec_depend>
   <exec_depend>nav_msgs</exec_depend>
-  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>nav2_bringup</exec_depend>
+  <exec_depend>nav2_common</exec_depend>
+  <exec_depend>slam_toolbox</exec_depend>
+  <test_depend>nav2_msgs</test_depend>
+  <test_depend>action_msgs</test_depend>
   <exec_depend>tf2_ros_py</exec_depend>
   <exec_depend>tf2_msgs</exec_depend>
   <exec_depend>launch_ros</exec_depend>

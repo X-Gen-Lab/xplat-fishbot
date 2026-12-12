@@ -1,36 +1,16 @@
 <?xml version="1.0"?>
 <!-- Reference dimensions for visualization only. Replace with measured extrinsics. -->
-<robot name="fishbot_v2">
+<robot name="fishbot_v3_reference">
   <link name="base_link">
     <visual><origin xyz="0 0 0.085"/><geometry><box size="0.28 0.155 0.075"/></geometry>
       <material name="teal"><color rgba="0.03 0.45 0.5 1"/></material></visual>
   </link>
-  <link name="wheel_fl">
-    <visual><origin rpy="1.5707963 0 0"/><geometry><cylinder length="0.03" radius="0.05"/></geometry></visual>
-  </link>
-  <joint name="hub_fl" type="fixed"><parent link="base_link"/><child link="wheel_fl"/>
-    <origin xyz="0.108 0.0885 0.05"/></joint>
-  <link name="wheel_fr">
-    <visual><origin rpy="1.5707963 0 0"/><geometry><cylinder length="0.03" radius="0.05"/></geometry></visual>
-  </link>
-  <joint name="hub_fr" type="fixed"><parent link="base_link"/><child link="wheel_fr"/>
-    <origin xyz="0.108 -0.0885 0.05"/></joint>
-  <link name="wheel_rl">
-    <visual><origin rpy="1.5707963 0 0"/><geometry><cylinder length="0.03" radius="0.05"/></geometry></visual>
-  </link>
-  <joint name="hub_rl" type="fixed"><parent link="base_link"/><child link="wheel_rl"/>
-    <origin xyz="-0.108 0.0885 0.05"/></joint>
-  <link name="wheel_rr">
-    <visual><origin rpy="1.5707963 0 0"/><geometry><cylinder length="0.03" radius="0.05"/></geometry></visual>
-  </link>
-  <joint name="hub_rr" type="fixed"><parent link="base_link"/><child link="wheel_rr"/>
-    <origin xyz="-0.108 -0.0885 0.05"/></joint>
   <link name="imu_link"/>
   <joint name="mount_imu_link" type="fixed"><parent link="base_link"/><child link="imu_link"/>
     <origin xyz="0 0 0.09" rpy="0 0 0"/></joint>
   <link name="sonar_link"/>
   <joint name="mount_sonar_link" type="fixed"><parent link="base_link"/><child link="sonar_link"/>
-    <origin xyz="0.14 0 0.09" rpy="0 0 0"/></joint>
+    <origin rpy="0 0 0"/></joint>
   <link name="laser"/>
   <joint name="mount_laser" type="fixed"><parent link="base_link"/><child link="laser"/>
     <origin xyz="0 0 0.18" rpy="0 0 0"/></joint>
