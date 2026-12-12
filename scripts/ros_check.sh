@@ -7,13 +7,13 @@ mkdir -p "$out"
 [[ -z "$(ls -A "$out")" ]] || { echo "Expected empty ROS output" >&2; exit 1; }
 cd "$out"
 source /opt/ros/humble/setup.bash
-export ROS_DOMAIN_ID=${FISHBOT_ROS_DOMAIN:-81} ROS_LOCALHOST_ONLY=1 PYTHONDONTWRITEBYTECODE=1
+export ROS_DOMAIN_ID=${FISHBOT_ROS_DOMAIN:-81} ROS_LOCALHOST_ONLY=1 PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1
 [[ "$ROS_DOMAIN_ID" =~ ^([1-9][0-9]?|10[01])$ ]] || {
   echo "Use an isolated ROS domain from 1 to 101" >&2; exit 1;
 }
 ros2 pkg prefix nav2_bringup
 ros2 pkg prefix slam_toolbox
-colcon build --base-paths "$root/ros2/src" --cmake-args -DBUILD_TESTING=OFF
+colcon build --base-paths "$root/ros2/src" --cmake-args -DBUILD_TESTING=OFF -DPython3_EXECUTABLE=/usr/bin/python3
 source install/setup.bash
 python3 - <<'PY'
 import hashlib

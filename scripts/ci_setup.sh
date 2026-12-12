@@ -28,7 +28,9 @@ if [[ $kind != local ]]; then
               python3-catkin-pkg-modules python3-jsonschema python3-yaml python3-setuptools
               ros-humble-ros-base ros-humble-rosidl-default-generators)
     if [[ $kind = ros ]]; then
-        packages+=(ros-humble-robot-state-publisher ros-humble-tf2-ros-py
+        # Request Jammy's libunwind-dev explicitly so apt resolves the runner's
+        # competing LLVM development provider before installing glog for SLAM.
+        packages+=(libunwind-dev ros-humble-robot-state-publisher ros-humble-tf2-ros-py
                    ros-humble-diagnostic-msgs ros-humble-nav2-bringup
                    ros-humble-slam-toolbox ros-humble-launch-ros)
     elif [[ $kind = agent ]]; then
