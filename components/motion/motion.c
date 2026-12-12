@@ -74,21 +74,10 @@ bool fb_motion_observe(const fb_geometry_t* g, const int32_t delta[4],
         (w[0] + w[1] + w[2] + w[3]) / 4.0,
         g->type == FB_MECANUM_X ? (-w[0] + w[1] + w[2] - w[3]) / 4.0 : 0.0,
         (-w[0] + w[1] - w[2] + w[3]) / (4.0 * k)};
-    if (!valid(v))
-        return false;
-    const double da = v.yaw * dt;
-    const double mid = pose->yaw + 0.5 * da;
-    const double a = pose->yaw + da;
-    if (!isfinite(mid) || !isfinite(a))
-        return false;
-    const fb_planar_t next = {pose->x + (v.x * cos(mid) - v.y * sin(mid)) * dt,
-                              pose->y + (v.x * sin(mid) + v.y * cos(mid)) * dt,
-                              atan2(sin(a), cos(a))};
-    if (!valid(next))
+    if (!fb_motion_integrate(pose, v, dt_us))
         return false;
     for (int i = 0; i < 4; ++i)
         measured[i] = w[i];
-    *pose = next;
     *twist = v;
     return true;
 }
@@ -146,5 +135,23 @@ bool fb_plan_step(fb_planner_t* p, const fb_geometry_t* g, const fb_limits_t* l,
         target[i] /= p->width;
     }
     p->head = (p->head + 1) % p->width;
+    return true;
+}
+
+bool fb_motion_integrate(fb_planar_t* pose, fb_planar_t v, uint32_t dt_us) {
+    double dt = dt_us * 1e-6;
+    if (!valid(v) || !valid(*pose) || !dt_us)
+        return false;
+    const double da = v.yaw * dt;
+    const double mid = pose->yaw + 0.5 * da;
+    const double a = pose->yaw + da;
+    if (!isfinite(mid) || !isfinite(a))
+        return false;
+    const fb_planar_t next = {pose->x + (v.x * cos(mid) - v.y * sin(mid)) * dt,
+                              pose->y + (v.x * sin(mid) + v.y * cos(mid)) * dt,
+                              atan2(sin(a), cos(a))};
+    if (!valid(next))
+        return false;
+    *pose = next;
     return true;
 }

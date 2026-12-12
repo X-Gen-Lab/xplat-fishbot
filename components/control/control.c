@@ -32,7 +32,9 @@ bool fb_command_window(fb_request_t* r, uint64_t issued, uint64_t epoch_now,
 /** \brief           Validate geometry, polarity and closed-loop limits. */
 static bool configured(const fb_calibration_t* g) {
     double speeds[4];
-    if (!fb_motion_targets(&g->g, (fb_planar_t){0}, 0, 0, 1, speeds) ||
+    if (g->imu_axis < -3 || g->imu_axis > 3 ||
+        !(fabs(g->gyro_bias_radps) <= 1) ||
+        !fb_motion_targets(&g->g, (fb_planar_t){0}, 0, 0, 1, speeds) ||
         !(g->kp > 0 && g->kp < 100 && g->ki >= 0 && g->ki < 1000 &&
           g->max_duty > 0 && g->max_duty <= 1 &&
           g->max_feedback_mps > g->g.max_mps && g->max_feedback_mps < 100) ||
@@ -129,8 +131,7 @@ static bool observe(fb_controller_t* c, const fb_feedback_t* s, uint32_t dt) {
         c->failed_wheel = channel(invalid);
         return false;
     }
-    if (!fb_motion_observe(&c->cfg.g, delta, dt, c->measured, &c->twist,
-                           &c->pose))
+    if (!fb_estimate_step(c, s, delta, dt))
         return false;
     if (!quiet)
         c->quiet_since = 0;

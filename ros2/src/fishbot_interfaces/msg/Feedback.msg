@@ -28,3 +28,7 @@ float32[4] wheel
 float32[3] acceleration
 float32[3] angular
 float32 range_m
+# Planar covariance blocks (x, y, yaw), row-major. SI units.
+float32[9] pose_cov
+float32[9] twist_cov
+bool imu_fused

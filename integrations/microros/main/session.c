@@ -150,6 +150,9 @@ static bool publish(rcl_publisher_t* pub) {
     s_msg.disabled = c.disabled;
     s_msg.commissioned = c.commissioned;
     s_msg.odom_valid = c.odom_valid && c.commissioned && c.channel_mask == 15;
+    s_msg.imu_fused = s_msg.odom_valid && c.imu_fused;
+    memcpy(s_msg.pose_cov, c.pose_cov, sizeof c.pose_cov);
+    memcpy(s_msg.twist_cov, c.twist_cov, sizeof c.twist_cov);
     s_msg.pose[0] = c.pose.x;
     s_msg.pose[1] = c.pose.y;
     s_msg.pose[2] = c.pose.yaw;

@@ -4,7 +4,8 @@
   "id": "chassis.control",
   "version": "0.1.0",
   "sources": [
-    "control.c"
+    "control.c",
+    "estimate.c"
   ],
   "headers": [
     "include/fishbot/control.h"

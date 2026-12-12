@@ -27,6 +27,8 @@ typedef struct {
     fb_drive_reason_t reason;
     fb_planar_t pose, twist;
     double measured[4];
+    float pose_cov[9], twist_cov[9];
+    bool imu_fused;
 } fb_control_snapshot_t;
 
 /**

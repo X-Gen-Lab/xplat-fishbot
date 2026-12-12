@@ -27,7 +27,7 @@ for mode in local ros; do
     defs=()
     if [[ $mode = ros ]]; then defs=(-DFISHBOT_ROS=1); fi
     gcc "${flags[@]}" "${defs[@]}" -I"$work" -Itests/app -Iports/esp_idf/include \
-        "${sources[@]}" components/control/control.c \
+        "${sources[@]}" components/control/{control,estimate}.c \
         components/motion/motion.c tests/app/startup_test.c -lm -o "$work/$mode"
     for fault in none drive close i2c gpio prepare sensors worker cleanup \
                  timer-create timer-start timer-delete skipped timeout \

@@ -40,6 +40,8 @@ typedef enum {
 typedef struct {
     fb_geometry_t g;
     fb_limits_t limits;
+    int imu_axis; /* signed 1..3 for body up, 0 if not calibrated */
+    double gyro_bias_radps;
     int motor_sign[4], encoder_sign[4];
     double kp, ki, max_duty, max_feedback_mps;
     unsigned
@@ -62,6 +64,9 @@ typedef struct {
     uint32_t count[4]; /* modulo 2^32 */
     unsigned valid;
     bool missed;
+    uint64_t imu_us; /* zero if data status or mounting is unknown */
+    uint32_t imu_seq;
+    double yaw_radps;
 } fb_feedback_t;
 typedef struct {
     void* ctx;
@@ -71,6 +76,13 @@ typedef struct {
     bool (*off)(void*);
 } fb_actuator_t;
 typedef struct {
+    double pose_cov[9], twist_cov[9];
+    uint64_t imu_us;
+    uint32_t imu_seq;
+    bool imu_fused;
+} fb_estimate_t;
+typedef struct {
+    fb_estimate_t estimate;
     fb_calibration_t cfg;
     fb_planner_t planner;
     double target[4];
@@ -87,6 +99,18 @@ typedef struct {
     double measured[4], integral[4], duty[4];
     fb_planar_t pose, twist, cmd;
 } fb_controller_t;
+
+/**
+ * \brief           Update one planar pose with encoder and optional gyro data.
+ * \param[in,out]   c: Worker-owned estimate, geometry and calibration.
+ * \param[in]       sample: Borrowed feedback with a monotonic end time.
+ * \param[in]       delta: Four direction-corrected counts, logical order.
+ * \param[in]       dt_us: Time between accepted samples, in microseconds.
+ * \return          False leaves the previous estimate unchanged. A missing
+ *                  or uncalibrated gyro falls back to wheel-only motion.
+ */
+bool fb_estimate_step(fb_controller_t* c, const fb_feedback_t* sample,
+                      const int32_t delta[4], uint32_t dt_us);
 
 /**
  * \brief           Bound remaining command lifetime at reception.

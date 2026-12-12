@@ -87,6 +87,11 @@ static void publish(const fb_controller_t* c, const fb_feedback_t* sample,
         .pose = c->pose,
         .twist = c->twist,
     };
+    next.imu_fused = c->odom_valid && c->estimate.imu_fused;
+    for (int i = 0; i < 9; ++i) {
+        next.pose_cov[i] = (float)c->estimate.pose_cov[i];
+        next.twist_cov[i] = (float)c->estimate.twist_cov[i];
+    }
     memcpy(next.counts, c->counts, sizeof next.counts);
     memcpy(next.measured, c->measured, sizeof next.measured);
 
@@ -145,6 +150,17 @@ static void control_loop(void* arg) {
         fb_mailbox_t commands;
         fb_mailbox_take(&commands);
         uint64_t prior = c->previous;
+        int axis = c->cfg.imu_axis;
+        if (axis) {
+            fb_readings_t r;
+            fb_sensors_get(&r);
+            if (r.imu_status == FB_SAMPLE_OK) {
+                sample.imu_us = r.imu_us;
+                sample.imu_seq = r.imu_seq;
+                sample.yaw_radps =
+                    axis > 0 ? r.gyro[axis - 1] : -r.gyro[-axis - 1];
+            }
+        }
         fb_drive_sample(&sample);
         fb_map_feedback(&s_board_mapping, &sample);
         fb_control_step(c, &sample, &commands, &actuator);

@@ -34,7 +34,7 @@ gcc -std=c99 -Wall -Wextra -Werror -pedantic -O2 -DFISHBOT_ROS=1 \
     -I"$work" -Itests/microros -Isrc/app -Iintegrations/microros/main \
     -Icomponents/{motion,control,sensing,panel}/include \
     tests/microros/owner_test.c integrations/microros/main/{network,session}.c \
-    components/control/control.c components/motion/motion.c -lm -o "$work/link"
+    components/control/{control,estimate}.c components/motion/motion.c -lm -o "$work/link"
 if (( $# )); then
     "$work/link" "$@"
     exit

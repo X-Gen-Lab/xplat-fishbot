@@ -72,6 +72,15 @@ bool fb_motion_targets(const fb_geometry_t* g, fb_planar_t cmd,
                        double out[4]);
 
 /**
+ * \brief           Integrate an SI body velocity using midpoint yaw.
+ * \param[in,out]   pose: Owned pose in metres and radians.
+ * \param[in]       v: Body velocity in m/s and rad/s.
+ * \param[in]       dt_us: Positive sample duration in microseconds.
+ * \return          False preserves the pose on invalid input or overflow.
+ */
+bool fb_motion_integrate(fb_planar_t* pose, fb_planar_t v, uint32_t dt_us);
+
+/**
  * \brief           Integrate one complete synchronous encoder sample.
  * \param[in]       g: Borrowed geometry with metres per tick.
  * \param[in]       delta: Four signed ticks, already direction corrected.

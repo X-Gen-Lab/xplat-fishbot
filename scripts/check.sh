@@ -34,7 +34,7 @@ g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=undefined \
     -Icomponents/motion/include tests/motion/consumer.cpp "$work/motion.c.o" \
     -lm -o "$work/consumer"
 "$work/consumer"
-test_c "$work"/{control,motion,sensing}.c.o tests/control/control_test.c
+test_c "$work"/{control,estimate,motion,sensing}.c.o tests/control/control_test.c
 test_c "$work"/{panel,render,sensing}.c.o tests/panel/panel_test.c
 python3 -B scripts/preview.py "$work/pixels"
 mkdir "$work/driver" "$work/soc"
