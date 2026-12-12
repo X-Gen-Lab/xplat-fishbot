@@ -6,6 +6,8 @@
 
 #ifndef FISHBOT_MODEL_H
 #define FISHBOT_MODEL_H
+#define FB_SONAR_OFFSET (0.14)
+
 #define FB_MODEL_BIAS (0.012)
 static const double s_model_tau[4] = {0.075, 0.085, 0.09, 0.08};
 #define FB_MODEL_GAIN     (1.8)

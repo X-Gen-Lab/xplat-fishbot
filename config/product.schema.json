@@ -44,9 +44,10 @@
     "simulation": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["radius_m", "gyro_bias_radps", "tau_s", "gain_mps", "deadband"],
+      "required": ["radius_m", "sonar_offset_m", "gyro_bias_radps", "tau_s", "gain_mps", "deadband"],
       "properties": {
         "radius_m": {"$ref": "#/definitions/dimension"},
+        "sonar_offset_m": {"type": "number", "minimum": 0, "maximum": 1},
         "gyro_bias_radps": {"type": "number", "minimum": -1, "maximum": 1},
         "tau_s": {"$ref": "#/definitions/four"},
         "gain_mps": {"$ref": "#/definitions/speed"},

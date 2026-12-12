@@ -92,6 +92,8 @@ static const fb_calibration_t s_board_profile = {{
 
 #ifndef FISHBOT_MODEL_H
 #define FISHBOT_MODEL_H
+#define FB_SONAR_OFFSET ({sim['sonar_offset_m']})
+
 #define FB_MODEL_BIAS ({sim['gyro_bias_radps']})
 static const double s_model_tau[4] = {vector(sim['tau_s'])};
 #define FB_MODEL_GAIN     ({sim['gain_mps']})

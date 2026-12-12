@@ -1,0 +1,178 @@
+"""Schedule inputs and verify traces. Dynamics, control and estimation live in C."""
+import csv
+import hashlib
+import io
+import json
+import math
+from pathlib import Path
+import statistics
+import subprocess
+import sys
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+from layout import inspect_tree, require
+
+EVENTS = ("none stall load slip sensors disconnect stale miss multiple write "
+          "cancel encoder reconnect rearm duplicate slow emergency silence brake").split()
+AT = 180
+
+
+def build(out):
+    graph = inspect_tree()
+    sources, includes = [], []
+    for name in ("motion", "control", "sensing"):
+        spec = graph["chassis." + name]
+        path = ROOT / "components" / name
+        sources.extend(path / item for item in spec["sources"])
+        includes.extend("-I" + str(path / item) for item in spec["include_dirs"])
+    runner = out / "simulator"
+    subprocess.run(["gcc", "-std=c99", "-Wall", "-Wextra", "-Werror", "-pedantic",
+                    "-O2", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+                    "-no-pie", *includes, "-Isrc/app", *sources, "simulation/plant.c",
+                    "simulation/runner.c", "-lm", "-o", runner], cwd=ROOT, check=True)
+    return runner
+
+
+def schedule(cfg, case):
+    seed, steps = cfg["seed"], cfg["steps"]
+    yield f'{seed} {int(case.get("x", False))} {steps} {case.get("jitter_us", 0)} {case.get("latency_ticks", 0)}'
+    for n in range(steps):
+        vx, vy, wz = case.get("cmd", [.10, 0, 0])
+        profile = case.get("profile")
+        if profile == "ramp":
+            vx *= min(1, n / 180)
+        elif profile == "sine":
+            vy = .025 * math.sin(.02 * n)
+            wz = .06 * math.cos(.03 * n)
+        elif profile == "stop" and n >= AT:
+            vx = 0.
+        elif profile == "reverse" and n >= AT:
+            vx = -vx
+        event = case.get("event", "none")
+        duration = 100 if event in {"brake", "load", "slip", "sensors", "stall", "silence"} else 1
+        active = event if AT <= n < AT + duration else "none"
+        if event == "disconnect":
+            if n == 270:
+                active = "reconnect"
+            if n == 350:
+                active = "rearm"
+        yield f"{vx} {vy} {wz} {EVENTS.index(active)}"
+
+
+def evaluate(name, case, rows):
+    def check(ok, message):
+        require(ok, f"{name}: {message}")
+
+    def state(row):
+        return int(row["state"])
+
+    check(all(state(r) in (1, 2) and r["disabled"] for r in rows[:14]),
+          "unsafe boot or handshake")
+    check(state(rows[AT-1]) == 3, "did not reach RUN")
+    check(all(r["var_yaw"] > 0 and math.isfinite(r["var_yaw"]) for r in rows[1:]),
+          "missing uncertainty")
+    if "latch" in case:
+        t = next((i for i, r in enumerate(rows) if state(r) == 5), -1)
+        check(AT <= t <= AT + (30 if name == "stall" else 0), "late or absent fault")
+        check(all(r["reason"] == case["latch"] and state(r) == 5 and r["faults"] == 1
+                  for r in rows[t:]), "first fault or latch lost")
+        check(all(r["disabled"] for r in rows[t+1:]), "failed to retry off")
+        if name in ("combined_fault", "partial_write"):
+            check(rows[t]["mask"] == 3 and rows[t]["disabled"] == (name == "partial_write"),
+                  "unexpected partial commit")
+        else:
+            check(rows[t]["disabled"], "not disabled at fault")
+    elif "stop" in case:
+        t = next((i for i, r in enumerate(rows) if state(r) == 4), -1)
+        check(AT <= t <= AT + (15 if name == "silence" else 0), "missed stop")
+        check(rows[t]["reason"] == case["stop"] and rows[t]["disabled"], "wrong stop")
+        until = 350 if name == "disconnect" else len(rows)
+        check(all(r["disabled"] and state(r) in (1, 4) for r in rows[t:until]),
+              "implicit restart or spurious fault")
+        if name == "disconnect":
+            check(state(rows[350]) == 2 and state(rows[-1]) == 3, "explicit rearm failed")
+        if name == "withdraw":
+            check(rows[t]["mask"] == 3, "did not interrupt third write")
+    else:
+        check(all(state(r) == 3 for r in rows[30:]), "unexpected loss of permission")
+        if name == "sensor_loss":
+            check(all(not r["fused"] and r["imu"] and r["sonar"] for r in rows[AT:AT+100])
+                  and rows[AT+101]["fused"], "missing gyro fallback or recovery")
+        if name == "stop":
+            check(all(r["t0"] == r["u0"] == 0 for r in rows[AT+60:]), "stop incomplete")
+        if name == "reverse":
+            check(rows[-1]["vx"] < -.08, "no reversal")
+        if name == "saturation":
+            check(any(abs(r["d0"]) >= .14999 for r in rows), "saturation not exercised")
+        if name == "turn":
+            check(rows[-1]["yaw"] > 1.5, "no turn")
+        if name == "strafe":
+            check(rows[-1]["y"] > .35 and abs(rows[-1]["x"]) < .02, "no strafe")
+        if name in {"straight", "curve", "ramp", "combined", "load", "delay", "retarget"}:
+            check(rows[-1]["x"] > .15, "insufficient motion")
+        if name == "low_speed":
+            check(rows[-1]["x"] > .02, "quantized standstill")
+
+    active = [r for r in rows if state(r) == 3]
+    errors = [abs(r[f"t{i}"] - r[f"w{i}"]) for r in active for i in range(4)]
+    estimate = max(math.hypot(r["x"] - r["est_x"], r["y"] - r["est_y"]) for r in rows)
+    yaw = max(abs(math.remainder(r["yaw"] - r["est_yaw"], 2*math.pi)) for r in rows)
+    if "latch" not in case and name != "slip":
+        check(estimate < .035 and yaw < .08, "pose error")
+    if name == "slip":
+        check(estimate > .005, "slip did not separate truth and odometry")
+    timeline = [[n, int(r["state"]), int(r["reason"]), int(r["disabled"])]
+                for n, r in enumerate(rows) if not n or any(
+                    rows[n-1][k] != r[k] for k in ("state", "reason", "disabled", "imu"))]
+    result = dict(wheel_mae_mps=statistics.mean(errors), peak_position_error_m=estimate,
+                  peak_yaw_error_rad=yaw, timeline=timeline)
+    if name == "straight":
+        averages = [statistics.mean(r["vx"] for r in rows[i-9:i+1])
+                    for i in range(9, len(rows))]
+        settled = (10 + max(i for i, v in enumerate(averages) if abs(v - .10) > .01) - 14) * .01
+        overshoot = max(0, max(averages) - .1)
+        steady = statistics.mean(abs(r["vx"] - .1) for r in rows[314:])
+        check(steady <= .0103133 and settled <= 2.8 and overshoot <= .0103133,
+              f"step metrics {steady}, {settled}, {overshoot}")
+        result.update(settling_s=settled, overshoot_mps=overshoot, steady_mae_mps=steady)
+    return result
+
+
+def main(out):
+    runner = build(out)
+    config = (ROOT / "simulation/scenarios.json").read_bytes()
+    (out / "scenarios.json").write_bytes(config)
+    cfg = json.loads(config)
+    results, samples = {}, []
+    start = time.monotonic()
+    for name, case in cfg["cases"].items():
+        inputs = ("\n".join(schedule(cfg, case)) + "\n").encode()
+        (out / f"{name}.in").write_bytes(inputs)
+        run = subprocess.run([runner], input=inputs, capture_output=True)
+        if run.returncode:
+            raise RuntimeError(name + ": " + run.stderr.decode()[-2500:])
+        samples.extend(map(int, run.stderr.splitlines()))
+        trace = out / f"{name}.csv"
+        trace.write_bytes(run.stdout)
+        rows = [{k: float(v) for k, v in row.items()}
+                for row in csv.DictReader(io.StringIO(run.stdout.decode()))]
+        require(len(rows) == cfg["steps"], "short trace")
+        replay = subprocess.run([runner], input=inputs, capture_output=True, check=True)
+        require(replay.stdout == run.stdout, "non-deterministic replay: " + name)
+        results[name] = evaluate(name, case, rows)
+        results[name]["sha256"] = hashlib.sha256(run.stdout).hexdigest()
+        print("PASS SIL", name, results[name]["timeline"])
+    elapsed = time.monotonic() - start
+    samples.sort()
+    timings = {f"p{p}_ns": samples[math.ceil(len(samples)*p/100)-1] for p in [50,95,99,100]}
+    timings.update(steps=len(samples), deadline_misses=sum(t >= 10000000 for t in samples),
+                   elapsed_s=elapsed, simulated_seconds_per_second=len(samples)*.01/elapsed)
+    print("Host ASan/UBSan step + plant", timings)
+    (out / "report.json").write_text(json.dumps(dict(
+        host=timings, results=results), indent=2, allow_nan=False) + "\n")
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]).resolve())
