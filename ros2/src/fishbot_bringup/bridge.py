@@ -46,6 +46,12 @@ def valid_covariance(values):
             and a*e*i * 1.000001 + 2*b*c*f >= a*f*f + e*c*c + i*b*b)
 
 
+def advances(previous, sequence, sample_us):
+    """Require both increasing sample time and serial-number progression."""
+    return not previous or (sample_us > previous[1] and
+                            0 < (sequence - previous[0]) % 2**32 < 2**31)
+
+
 def mono():
     return monotonic_ns() // 1000
 
@@ -262,7 +268,8 @@ class Bridge(Node):
         if self.valid_odom(f) and f.sample_us > self.last_odom:
             self.publish_odom(f)
             self.last_odom = f.sample_us
-        if (not f.imu_status and f.imu_seq != self.last_imu and self.recent(f.imu_us, 100000)
+        if (not f.imu_status and advances(self.last_imu, f.imu_seq, f.imu_us)
+                and self.recent(f.imu_us, 100000)
                 and all(map(isfinite, (*f.acceleration, *f.angular)))):
             imu = Imu()
             imu.header.stamp, imu.header.frame_id = stamp(f.imu_us), 'imu_link'
@@ -270,15 +277,15 @@ class Bridge(Node):
             imu.linear_acceleration.x, imu.linear_acceleration.y, imu.linear_acceleration.z = map(float, f.acceleration)
             imu.angular_velocity.x, imu.angular_velocity.y, imu.angular_velocity.z = map(float, f.angular)
             self.imu.publish(imu)
-            self.last_imu = f.imu_seq
-        if (not f.sonar_status and f.sonar_seq != self.last_range and
+            self.last_imu = f.imu_seq, f.imu_us
+        if (not f.sonar_status and advances(self.last_range, f.sonar_seq, f.sonar_us) and
                 self.recent(f.sonar_us, 250000) and .02 <= f.range_m <= 4.):
             sonar = Range()
             sonar.header.stamp, sonar.header.frame_id = stamp(f.sonar_us), 'sonar_link'
             sonar.radiation_type, sonar.field_of_view = Range.ULTRASOUND, .26
             sonar.min_range, sonar.max_range, sonar.range = .02, 4., f.range_m
             self.sonar.publish(sonar)
-            self.last_range = f.sonar_seq
+            self.last_range = f.sonar_seq, f.sonar_us
 
     def publish_odom(self, f):
         if not all(map(isfinite, (*f.pose, *f.twist))):

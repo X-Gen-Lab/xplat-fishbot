@@ -202,3 +202,18 @@ feedback(2, odom=True)
 assert len(node.odom) == len(node.tf) == 2
 assert all(o.header == t.header for o, t in zip(node.odom, node.tf))
 print('PASS every 50 Hz odometry sample and TF share an identical acquisition stamp')
+
+fresh()
+node.source = None
+node.imu, node.sonar = Record(), Record()
+for session, seq, delay, accepted in (
+        (45, 20, 10000, 1), (45, 19, 20000, 1), (45, 20, 10000, 1),
+        (45, 21, 35000, 1), (45, 22, 1000, 2), (45, 21, 500, 2),
+        (46, 2**32-1, 5000, 3), (46, 0, 500, 4), (46, 2**31, 200, 4)):
+    cycle += 1
+    clock += 100
+    node.feedback(b.Feedback(session_id=session, sample_us=b.utc(), cycle=cycle,
+                             sonar_seq=seq, imu_seq=seq, imu_us=b.utc()-delay,
+                             sonar_us=b.utc()-delay, range_m=.5))
+    assert len(node.imu) == len(node.sonar) == accepted
+print('PASS ROS sensor reordering, duplicate stamps, session restart and wrap')

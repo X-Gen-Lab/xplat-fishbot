@@ -87,6 +87,11 @@ def evaluate(name, case, rows):
                   "unexpected partial commit")
         else:
             check(rows[t]["disabled"], "not disabled at fault")
+        if name == "slow_commit":
+            check(rows[t]["mask"] == 15 and rows[t]["elapsed_us"] >= 10000,
+                  "missing deadline after fourth write")
+        if name == "overrun":
+            check(rows[t]["mask"] == 0, "output issued after missed release")
     elif "stop" in case:
         t = next((i for i, r in enumerate(rows) if state(r) == 4), -1)
         check(AT <= t <= AT + (15 if name == "silence" else 0), "missed stop")
@@ -110,13 +115,41 @@ def evaluate(name, case, rows):
         if name == "saturation":
             check(any(abs(r["d0"]) >= .14999 for r in rows), "saturation not exercised")
         if name == "turn":
-            check(rows[-1]["yaw"] > 1.5, "no turn")
+            check(rows[-1]["yaw"] > 1.5 and
+                  max(math.hypot(r["x"], r["y"]) for r in rows) < .015,
+                  "expected rotation in place")
         if name == "strafe":
             check(rows[-1]["y"] > .35 and abs(rows[-1]["x"]) < .02, "no strafe")
         if name in {"straight", "curve", "ramp", "combined", "load", "delay", "retarget"}:
             check(rows[-1]["x"] > .15, "insufficient motion")
+        if name == "straight":
+            check(abs(rows[-1]["y"]) < .015 and abs(rows[-1]["yaw"]) < .02,
+                  "uncommanded lateral motion")
+        if name == "curve":
+            check(rows[-1]["y"] > .15 and 1 < rows[-1]["yaw"] < 2,
+                  "expected positive arc")
+        if name == "combined":
+            check(rows[-1]["y"] > .16 and rows[-1]["yaw"] > .6 and
+                  rows[-1]["t0"] < 0 < rows[-1]["t1"], "expected mixed wheel signs")
+        if name == "ramp":
+            check(0 < rows[60]["t0"] < .04 < rows[130]["t0"] < .08 and
+                  rows[220]["t0"] == .1, "expected rising target")
+        if name == "retarget":
+            for key in ("body_vy", "body_wz"):
+                check(min(r[key] for r in rows) < -.01 and max(r[key] for r in rows) > .01,
+                      "expected lateral and angular reversals")
         if name == "low_speed":
-            check(rows[-1]["x"] > .02, "quantized standstill")
+            check(.02 < rows[-1]["x"] < .07 and rows[-1]["t0"] == .012 and
+                  {r["w0"] for r in rows[200:]} == {.0103133, .0206266}, "encoder quantization")
+        if name == "load":
+            before = statistics.mean(r["body_vx"] for r in rows[AT-30:AT])
+            loaded = statistics.mean(r["body_vx"] for r in rows[AT:AT+30])
+            check(loaded < before * .94 and rows[-1]["body_vx"] > .09,
+                  "missing load response or recovery")
+        if name == "delay":
+            check(next(n for n, r in enumerate(rows) if state(r) == 3) == 22 and
+                  any(b["us"] - a["us"] != 10000 for a, b in zip(rows, rows[1:])),
+                  "missing transport delay or sample jitter")
 
     active = [r for r in rows if state(r) == 3]
     errors = [abs(r[f"t{i}"] - r[f"w{i}"]) for r in active for i in range(4)]
@@ -165,10 +198,21 @@ def main(out):
         require(len(rows) == cfg["steps"], "short trace")
         replay = subprocess.run([runner], input=inputs, capture_output=True, check=True)
         require(replay.stdout == run.stdout, "non-deterministic replay: " + name)
+        if name == "straight":
+            straight = rows
         results[name] = evaluate(name, case, rows)
         results[name]["sha256"] = hashlib.sha256(run.stdout).hexdigest()
         print("PASS SIL", name, results[name]["timeline"])
     elapsed = time.monotonic() - start
+    # Reject a working trace from the wrong scenario, even if it reaches RUN.
+    for name, case in cfg["cases"].items():
+        if name != "straight":
+            try:
+                evaluate(name, case, straight)
+            except ValueError:
+                continue
+            raise ValueError(f"{name}: accepted an unrelated straight run")
+    print("PASS SIL mismatched straight trace rejected by all other scenarios")
     samples.sort()
     timings = {f"p{p}_ns": samples[math.ceil(len(samples)*p/100)-1] for p in [50,95,99,100]}
     timings.update(steps=len(samples), deadline_misses=sum(t >= 10000000 for t in samples),

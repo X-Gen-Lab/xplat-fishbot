@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -58,6 +59,40 @@ def check_export(cmd, work, target):
     return exported
 
 
+def host_domains(cmd, work):
+    """Exercise the domain manifests selected by project.json on the host."""
+    project = json.loads((ROOT / "project.json").read_bytes())
+    refs = [p for p in project["manifests"] if p.startswith("components/")]
+    selected = {json.loads((ROOT / p).read_bytes())["id"] for p in refs}
+    require(selected == {"chassis.control", "chassis.motion", "chassis.sensing",
+                         "fishbot.panel"}, "host domain coverage drift")
+    app = json.loads((ROOT / "tests/motion/component.json").read_bytes())
+    host = json.loads((ROOT / "project.host.json").read_bytes())
+    folder = work / "consumer"
+    shutil.copytree(ROOT / "components", folder / "components")
+    for ref in host["target_manifests"]:
+        (folder / ref).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / ref, folder / ref)
+    for name, deps in (("control", ["chassis.control", "chassis.sensing"]),
+                       ("panel", ["fishbot.panel", "chassis.control", "chassis.sensing"])):
+        test = f"{name}_test.c"
+        shutil.copyfile(ROOT / "tests" / name / test, folder / test)
+        app.update(id="test." + name, sources=[test], dependencies=deps)
+        (folder / "component.json").write_text(json.dumps(app))
+        host.update(application=app["id"], manifests=refs + ["component.json"],
+                    name="fishbot-" + name + "-check")
+        (folder / "project.json").write_text(json.dumps(host))
+        out = work / ("domain-" + name)
+        args = ["--project", folder / "project.json", "--out-dir", out]
+        run(*cmd, "configure", *args)
+        run(*cmd, "test", *args, "--locked")
+        run(*cmd, "verify", "--out-dir", out, "--require-test")
+        plan = json.loads((out / "current/composition.json").read_bytes())
+        required = selected - ({"fishbot.panel"} if name == "control" else set())
+        require(set(plan["packages"]) == required | {app["id"]}, "host closure mismatch")
+        print("PASS host domain closure", sorted(required))
+
+
 def main(repo, dest):
     cli = repo / "xplat.py"
     require(cli.is_file(), "第一个参数须指向 XPlat 仓库")
@@ -87,6 +122,7 @@ def main(repo, dest):
         run(*cmd, "configure", *args)
         run(*cmd, "test", *args, "--locked")
         run(*cmd, "verify", "--out-dir", work / "host", "--require-test")
+        host_domains(cmd, work / "domains")
     print("主机与导出检查完成。没有构建 IDF 固件、运行芯片模型或访问设备。")
 
 
