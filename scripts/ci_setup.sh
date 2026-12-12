@@ -24,7 +24,7 @@ if [[ $kind != local ]]; then
     echo "767884cf4ed03116b9d64438930a832ed854147ae435279a7924dfdf60f94433  $deb" | sha256sum -c
     sudo dpkg -i "$deb"
     sudo apt-get update -qq
-    packages=(python3-colcon-common-extensions python3-empy python3-lark python3-numpy
+    packages=(build-essential cmake python3-colcon-common-extensions python3-empy python3-lark python3-numpy
               python3-catkin-pkg-modules python3-jsonschema python3-yaml python3-setuptools
               ros-humble-ros-base ros-humble-rosidl-default-generators)
     if [[ $kind = ros ]]; then
@@ -43,7 +43,8 @@ else
     sudo apt-get update -qq
 fi
 
-sudo apt-get install -y --no-install-recommends cmake ninja-build libslirp0 libglib2.0-0 libpixman-1-0
+sudo apt-get install -y --no-install-recommends cmake ninja-build \
+    libslirp0 libglib2.0-0 libpixman-1-0 libsdl2-2.0-0 libgcrypt20
 sdk="$cache/esp-idf"
 if [[ ! -e $sdk ]]; then
     git clone --depth=1 -b v5.5.6 --recurse-submodules --shallow-submodules -j 4 \

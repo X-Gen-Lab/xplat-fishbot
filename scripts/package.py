@@ -90,6 +90,12 @@ def bundle(dest, evidence=None):
         (root / "sbom.spdx.json").write_text(json.dumps(sbom(commit), indent=2) + "\n")
         if evidence:
             summary = json_file(evidence / "checks.json")
+            required = {"style.log", "host.log", "sil.log", "agent.log", "ros.log",
+                        "ros-packages.tsv", "sil-report.json"}
+            for mode in MODES:
+                for checkout in ("a", "b"):
+                    required.update((f"{mode}-{checkout}-qemu.log", f"{mode}-{checkout}.json"))
+            require(set(summary["evidence"]) == required, "incomplete qualification evidence")
             require(summary["commit"] == commit and
                     summary["images"] == {k: v["image"]["hashes"] for k, v in records.items()},
                     "qualification evidence mismatches the candidate")

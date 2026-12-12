@@ -12,6 +12,7 @@ else
 fi
 "${IDF_PYTHON_ENV_PATH:?}/bin/python" -m esptool --chip esp32s3 merge_bin -o "$work/flash.bin" --fill-flash-size 4MB "${args[@]}"
 rc=0
+qemu-system-xtensa --version
 # Advance by guest instructions and idle time, independently of host sleeps.
 timeout 10 qemu-system-xtensa -machine esp32s3 -icount shift=3,align=off,sleep=off \
   -nographic -no-reboot -drive file="$work/flash.bin",if=mtd,format=raw </dev/null >"$work/run.log" 2>&1 || rc=$?
