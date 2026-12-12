@@ -21,6 +21,7 @@ typedef struct {
     unsigned fail_at, writes, revoke_at, off_count;
     uint64_t time, cost;
     bool refuse_off;
+    unsigned calls, rewind;
 } fb_rig_t;
 
 static const fb_calibration_t s_standard = {
@@ -36,7 +37,10 @@ static const fb_calibration_t s_standard = {
 
 /** \brief           Read the synthetic clock. */
 static uint64_t tick(void* v) {
-    return ((fb_rig_t*)v)->time;
+    fb_rig_t* r = v;
+    if (r->rewind)
+        return r->time + (++r->calls == r->rewind ? 1 : 500);
+    return r->time;
 }
 
 /** \brief           Cancel at a specific actuator boundary. */
@@ -363,6 +367,45 @@ static void failures(void) {
          "rollover, missing sample");
 }
 
+/** \brief           Exercise within-cycle clock, request and stop invariants.
+ */
+static void monotonic(void) {
+    fb_rig_t r;
+    for (unsigned i = 2; i <= 6; ++i) {
+        arm(&r);
+        r.rewind = i;
+        send(&r, .1);
+        step(&r);
+        assert(r.c.reason == FB_TIMING && r.c.disabled &&
+               r.writes == (i > 4 ? 4 : i - 1));
+    }
+    arm(&r);
+    for (unsigned i = 0; i < 125; ++i) {
+        r.m.revoke = true;
+        step(&r);
+        assert(r.c.state == FB_STOP && r.c.disabled);
+    }
+    step(&r);
+    assert(r.c.state == FB_IDLE && r.c.idle_token);
+    arm(&r);
+    for (unsigned i = 0; i < 600 && r.c.state != FB_FAULT; ++i) {
+        send(&r, i % 25 == 24 ? -.1 : .1);
+        step(&r);
+    }
+    assert(r.c.state == FB_FAULT && r.c.reason == FB_STALLED);
+    arm(&r);
+    for (unsigned i = 0; i < 15; ++i) {
+        send(&r, .1);
+        step(&r);
+    }
+    send(&r, .1);
+    r.m.drive.received -= 100000;
+    r.m.drive.deadline -= 100000;
+    step(&r);
+    assert(r.c.state == FB_STOP && r.c.reason == FB_BAD_COMMAND);
+    puts("PASS commit clock, held revoke, interrupted stall and receipt order");
+}
+
 /** \brief           Run sustained feedback and disconnection scenarios. */
 static void endurance(void) {
     fb_rig_t r;
@@ -440,6 +483,7 @@ int main(void) {
     windows();
     permission();
     failures();
+    monotonic();
     endurance();
     sensors();
     return 0;

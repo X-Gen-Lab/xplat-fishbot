@@ -154,10 +154,12 @@ static void supervise(fb_controller_t* c, const fb_mailbox_t* m, uint64_t now) {
         return;
     }
     if (c->state == FB_STOP) {
-        if (now - c->stop_since >= 1000000)
+        if (stopped(c, now)) {
+            if (!m->revoke)
+                idle(c, now);
+        } else if (now - c->stop_since >= 1000000) {
             halt(c, FB_STOP_TIMEOUT, now, true);
-        else if (stopped(c, now) && !m->revoke)
-            idle(c, now);
+        }
         return;
     }
     if (m->revoke || changed || (!m->session && c->state != FB_IDLE)) {
@@ -177,7 +179,7 @@ static void supervise(fb_controller_t* c, const fb_mailbox_t* m, uint64_t now) {
             c->arm_epoch = ++c->generation;
             c->deadline = now + FB_MAX_TTL_US;
             c->state = FB_ARMED;
-            c->armed_since = now;
+            c->last_receipt = c->armed_since = now;
             c->reason = FB_OKAY;
             c->last_seq = 0;
         }
@@ -189,10 +191,12 @@ static void supervise(fb_controller_t* c, const fb_mailbox_t* m, uint64_t now) {
     }
     if (m->has_drive) {
         const fb_request_t* r = &m->drive;
-        if (!fresh(r, c, c->arm_epoch, now) || r->seq <= c->last_seq) {
+        if (!fresh(r, c, c->arm_epoch, now) || r->received < c->last_receipt ||
+            r->seq <= c->last_seq) {
             halt(c, FB_BAD_COMMAND, now, false);
             return;
         }
+        c->last_receipt = r->received;
         c->last_seq = r->seq;
         c->cmd = r->velocity;
         c->deadline = r->deadline;
@@ -211,14 +215,16 @@ static bool compute(fb_controller_t* c, uint32_t dt, uint64_t now,
         return false;
     }
     for (int i = 0; i < 4; ++i) {
+        /* A short coast or an uncommitted reversal cannot clear a stall. */
+        if (c->quiet_us[i] >= 50000 || c->direction[i] * c->measured[i] > 0)
+            c->stall_us[i] = 0;
         if (!(g->channel_mask & (1u << i)) || target[i] == 0) {
-            c->stall_us[i] = c->reversing_us[i] = 0;
+            c->reversing_us[i] = 0;
             continue;
         }
         int sign = target[i] > 0 ? 1 : -1;
         if (c->direction[i] && sign != c->direction[i] &&
             c->quiet_us[i] < 50000) {
-            c->stall_us[i] = 0;
             c->reversing_us[i] += dt;
             if (c->reversing_us[i] >= 1000000) {
                 c->failed_wheel = (unsigned)i + 1;
@@ -260,10 +266,12 @@ static bool compute(fb_controller_t* c, uint32_t dt, uint64_t now,
 
 /** \brief           Recheck cancellation and timing around each write. */
 static bool guard(fb_controller_t* c, const fb_feedback_t* s,
-                  const fb_actuator_t* a) {
+                  const fb_actuator_t* a, uint64_t* last) {
     bool cancel = a->cancelled(a->ctx);
     uint64_t now = a->clock_us(a->ctx);
-    if (now < s->end || now - s->release >= FB_PERIOD_US)
+    bool rewind = now < *last;
+    *last = now;
+    if (rewind || now - s->release >= FB_PERIOD_US)
         halt(c, FB_TIMING, now, true);
     else if (cancel || now >= c->deadline)
         halt(c, cancel ? FB_REVOKED : FB_EXPIRED, now, false);
@@ -273,7 +281,7 @@ static bool guard(fb_controller_t* c, const fb_feedback_t* s,
 void fb_control_step(fb_controller_t* c, const fb_feedback_t* s,
                      const fb_mailbox_t* m, const fb_actuator_t* a) {
     double integral[4] = {0}, duty[4] = {0};
-    uint64_t now = s->end;
+    uint64_t now = s->end, last = now;
     uint64_t dt = now - c->previous;
     ++c->cycle;
     c->write_mask = 0;
@@ -305,7 +313,7 @@ void fb_control_step(fb_controller_t* c, const fb_feedback_t* s,
     if (c->state != FB_RUN || !compute(c, (uint32_t)dt, now, integral, duty))
         goto off;
     for (unsigned i = 0; i < 4; ++i) {
-        if (!guard(c, s, a))
+        if (!guard(c, s, a, &last))
             goto off;
         if (!a->write(a->ctx, i, duty[i])) {
             c->failed_wheel = i + 1;
@@ -314,7 +322,7 @@ void fb_control_step(fb_controller_t* c, const fb_feedback_t* s,
         }
         c->write_mask |= 1u << i;
     }
-    if (!guard(c, s, a))
+    if (!guard(c, s, a, &last))
         goto off;
     memcpy(c->duty, duty, sizeof duty);
     memcpy(c->integral, integral, sizeof integral);
@@ -330,9 +338,9 @@ off:
         halt(c, FB_OFF_FAILED, now, true);
 finish:
     now = a->clock_us(a->ctx);
-    if (now < s->end || now - s->release >= FB_PERIOD_US ||
+    if (now < last || now - s->release >= FB_PERIOD_US ||
         (c->state == FB_RUN && now >= c->deadline)) {
-        bool late = now < s->end || now - s->release >= FB_PERIOD_US;
+        bool late = now < last || now - s->release >= FB_PERIOD_US;
         halt(c, late ? FB_TIMING : FB_EXPIRED, now, late);
         memset(c->integral, 0, sizeof c->integral);
         memset(c->duty, 0, sizeof c->duty);

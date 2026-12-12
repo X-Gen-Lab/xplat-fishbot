@@ -74,8 +74,8 @@ typedef struct {
     fb_drive_state_t state;
     fb_drive_reason_t reason;
     uint64_t session, generation, idle_token, arm_epoch, request_id, last_seq;
-    uint64_t armed_since, deadline, previous, prev_release, stop_since,
-        idle_since, quiet_since;
+    uint64_t last_receipt, armed_since, deadline, previous, prev_release,
+        stop_since, idle_since, quiet_since;
     uint32_t counts[4], cycle, worst_us, faults, stall_us[4];
     bool baseline, disabled, odom_valid;
     int direction[4];
