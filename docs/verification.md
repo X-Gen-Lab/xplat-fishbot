@@ -8,11 +8,16 @@
 |---|---|
 | `scripts/style.py --nexus` | 只读格式、注释、列宽和本地链接。使用 clang-format 14.0.6、gersemi 0.29.2。SDK 的 CMake 扩展命令另由真实配置和构建验证 |
 | `scripts/check.sh` | C99、C++17、UBSan、独立组件、时钟边界、180000 周期、100 次断联、24 种排列、驱动逐点失败、启动、总线、会话、像素与负例 |
-| `scripts/check.sh "$XPLAT"` | 主机装配、单库导出、板级七模块闭包、21 信号及 210 对内存换位、实际冲突解析和恢复 |
-| `scripts/build.sh` | 两个全新输出，核对输入、ELF、BIN、链接 MAP 与 0x177000 字节分区。集成版还核对编译数据库和消息副本 |
+| `scripts/check.sh "$XPLAT"` | 主机运动、控制与面板闭包、单库导出、板级七模块闭包、21 信号及 210 对内存换位、实际冲突解析和恢复 |
+| `scripts/build.sh sil` | [模型与指标](control.md)、ASan/UBSan、27 组双跑、时序和故障反例、输入与 CSV 一致性 |
+| `scripts/build.sh local` 与 `microros` | 两个全新输出，核对输入、ELF、BIN、链接 MAP 与 0x177000 字节分区。集成版还核对编译数据库和消息副本 |
 | `scripts/qemu.sh` | 仅模型。检查日志推进、BOOT 后保持禁能且未签收、无崩溃。按指令数推进虚拟时钟以降低宿主调度抖动的影响 |
-| `scripts/ros_check.sh` | Humble 本机 DDS、安装后的 launch、话题、TF、旧帧与撤销。未连接真实网络或 Agent |
+| `scripts/ros_check.sh` | Humble 本机 DDS、安装后启动、TF、旧帧、撤销、SLAM 和 Nav2 模拟目标 |
+| `scripts/agent_check.sh` | Linux 客户端、生产会话与回环 Agent，独立实体重建、时间同步、收发与断连 |
+| `scripts/build.sh qualification` | [两次隔离冷检出](build.md)、两类固件逐字节对比、四次 QEMU、ROS、Agent、归档与摘要。独立角色须另行签署观测 |
 | `scripts/preview.py` | 对照[显示规范](panel.md)检查 30 张合成场景，包含边界数字、零反馈和关断异常 |
+
+产品参数按 [Schema](../config/product.schema.json) 和组合规则检查。`scripts/profile.py` 重算两个快照，`scripts/check_reference.py` 另用编译探针核对常量、接线和未签收边界。真实设备模式的变更须先有独立证据。
 
 `board_pins.h` 在解析时已是声明输入。缺文件会阻断解析，因此保留一份受控快照。一般验证按字节比较。经实物确认并更新独立表和板描述后，才可在已有快照的工作树中显式运行 `python3 -B scripts/prepare.py "$XPLAT" --write-pins` 并审阅差异。缺失快照从 Git 恢复。`prepare.py` 的 stage 只接收全新目录。
 

@@ -70,6 +70,12 @@ ros2 launch fishbot_bringup robot.launch.py mode:=simulation stack:=navigation
 本机看门使用单调时间。虚拟设备按每次 10 ms 固定步进，DDS 封装按发布时刻
 换算传感器年龄。此图受宿主调度影响，确定性重放以无 DDS 的 SIL 场景为准。
 
+板端 IMU 有效期为 50 ms。桥端另检查包含传输的 100 ms 上限，超声为 250 ms。
+两种传感器各自要求采样时间递增且模 2³² 序号前进，会话重建后重新建基线。
+[Agent 试验](../scripts/agent_check.sh)另在域 87、UDP 8888 运行独立的
+Micro XRCE-DDS Agent。它把生产会话代码与锁定客户端编译为 Linux 程序，
+以测试接口替代板级时钟、应用与网络状态。该试验不覆盖 ESP32 无线链路。
+
 V3 的 Feedback 追加两组 3×3 协方差和融合标记。两端需从同一修订重新编译。
 Humble CDR 含封装头的消息长度由测试核对。反馈 272 B，许可及驱动各 52 B。
 50 Hz 反馈和 20 Hz 控制分别对应 13.6 与 1.04 kB/s 的序列化载荷上限。
