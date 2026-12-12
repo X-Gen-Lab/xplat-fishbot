@@ -35,7 +35,8 @@ int main(void) {
     puts("us,state,reason,disabled,mask,faults,fused,imu,sonar,"
          "x,y,yaw,est_x,est_y,est_yaw,vx,vy,wz,var_yaw,"
          "t0,t1,t2,t3,w0,w1,w2,w3,d0,d1,d2,d3,u0,u1,u2,u3,"
-         "range_m,gyro_radps,elapsed_us");
+         "range_m,gyro_radps,elapsed_us,clock_us,odom_valid,body_vx,body_vy,"
+         "body_wz");
     for (unsigned i = 0; i < count; ++i) {
         fb_planar_t cmd;
         unsigned fault;
@@ -91,7 +92,7 @@ int main(void) {
             return 3;
         printf("%llu,%u,%u,%d,%u,%u,%d,%u,%u", (unsigned long long)p.sample_us,
                c->state, c->reason, c->disabled, c->write_mask, c->faults,
-               c->estimate.imu_fused, p.readings.imu_status,
+               c->odom_valid && c->estimate.imu_fused, p.readings.imu_status,
                p.readings.sonar_status);
         const fb_planar_t pairs[] = {p.truth, c->pose, c->twist};
         for (int j = 0; j < 3; ++j)
@@ -108,8 +109,10 @@ int main(void) {
                 printf(",%.10g", value);
             }
         }
-        printf(",%.8g,%.8g,%llu\n", p.range_m, p.gyro,
-               (unsigned long long)(p.clock_us - p.now));
+        printf(",%.8g,%.8g,%llu,%llu,%d,%.10g,%.10g,%.10g\n", p.range_m, p.gyro,
+               (unsigned long long)(p.clock_us - p.now),
+               (unsigned long long)p.clock_us, c->odom_valid, p.body.x,
+               p.body.y, p.body.yaw);
     }
     return 0;
 }

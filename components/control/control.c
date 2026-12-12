@@ -211,9 +211,12 @@ static void supervise(fb_controller_t* c, const fb_mailbox_t* m, uint64_t now) {
 bool fb_control_retune(fb_controller_t* c, double kp, double ki) {
     if (c->state == FB_FAULT || !(kp > 0 && kp < 100 && ki >= 0 && ki < 1000))
         return false;
+    if (c->cfg.kp == kp && c->cfg.ki == ki)
+        return true;
     double next[4] = {0};
     for (int i = 0; i < 4; ++i) {
-        if (c->state == FB_RUN && c->duty[i]) {
+        if (c->state == FB_RUN && (c->cfg.channel_mask & (1u << i)) &&
+            c->target[i] != 0 && !c->reversing_us[i]) {
             next[i] = c->duty[i] * c->cfg.motor_sign[i] -
                       kp * (c->target[i] - c->measured[i]);
             if (!(fabs(next[i]) <= c->cfg.max_duty))
@@ -350,25 +353,37 @@ void fb_control_step(fb_controller_t* c, const fb_feedback_t* s,
     c->disabled = false;
     goto finish;
 off:
+    c->checked_us = last;
+    fb_control_off(c, a);
+finish:
+    c->checked_us = last;
+    if (!fb_control_checkpoint(c, s, a->clock_us(a->ctx)))
+        fb_control_off(c, a);
+}
+
+void fb_control_off(fb_controller_t* c, const fb_actuator_t* a) {
     memset(c->integral, 0, sizeof c->integral);
     memset(c->duty, 0, sizeof c->duty);
     memset(c->stall_us, 0, sizeof c->stall_us);
     memset(c->reversing_us, 0, sizeof c->reversing_us);
     c->disabled = a->off(a->ctx);
     if (!c->disabled)
-        halt(c, FB_OFF_FAILED, now, true);
-finish:
-    now = a->clock_us(a->ctx);
-    if (now < last || now - s->release >= FB_PERIOD_US ||
-        (c->state == FB_RUN && now >= c->deadline)) {
-        bool late = now < last || now - s->release >= FB_PERIOD_US;
-        halt(c, late ? FB_TIMING : FB_EXPIRED, now, late);
-        memset(c->integral, 0, sizeof c->integral);
-        memset(c->duty, 0, sizeof c->duty);
-        c->disabled = a->off(a->ctx);
-        if (!c->disabled)
-            halt(c, FB_OFF_FAILED, now, true);
-    }
+        halt(c, FB_OFF_FAILED, c->checked_us, true);
+}
+
+bool fb_control_checkpoint(fb_controller_t* c, const fb_feedback_t* s,
+                           uint64_t now) {
+    bool late = now < c->checked_us || now < s->release ||
+                now - s->release >= FB_PERIOD_US;
+    bool expired =
+        (c->state == FB_RUN || c->state == FB_ARMED) && now >= c->deadline;
+    c->checked_us = now;
     if (now - s->release > c->worst_us && now - s->release <= UINT32_MAX)
         c->worst_us = (uint32_t)(now - s->release);
+    if (late || expired) {
+        c->odom_valid = false;
+        halt(c, late ? FB_TIMING : FB_EXPIRED, now, late);
+        return false;
+    }
+    return true;
 }

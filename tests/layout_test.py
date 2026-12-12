@@ -69,7 +69,7 @@ def test(root):
         assert run.returncode and "disabled profile or sonar" in run.stderr, run.stderr
     profile.write_text(initial)
     rejects(lambda: assemble({"packages": {"app": {}}, "application": "app",
-                              "generated": {}}, root / "stage"), "bindings missing")
+                              "generated": {}}, root / "stage", root, True), "bindings missing")
     (root / "xplat-components.json").write_text(json.dumps({"components": []}))
     rejects(lambda: check_export({}, root), "export closure")
     inspect_tree(root)

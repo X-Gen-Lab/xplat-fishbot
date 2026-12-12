@@ -34,6 +34,7 @@ static fb_boot_t s_boot = FB_STARTING;
 static fb_control_snapshot_t s_latest;
 static fb_fault_trace_t s_first_fault;
 static uint32_t s_latency[101];
+static uint32_t s_worst_wake, s_worst_sample, s_worst_work, s_worst_copy;
 static esp_err_t s_timer_cleanup;
 
 /** \brief           Use the same monotonic clock as hardware sampling. */
@@ -59,12 +60,12 @@ void fb_control_boot(fb_boot_t boot) {
 }
 
 /** \brief           CPU1 is the sole writer after the initial release. */
-static void publish(const fb_controller_t* c, const fb_feedback_t* sample,
-                    uint32_t wakes, uint64_t prior, fb_boot_t boot) {
-    uint64_t done = clock_us(NULL);
-    uint64_t elapsed = done - sample->release;
+static void publish(fb_controller_t* c, const fb_feedback_t* sample,
+                    const fb_actuator_t* actuator, uint32_t wakes,
+                    uint64_t prior, fb_boot_t boot) {
+    static uint32_t s_copy;
+    uint64_t begin = clock_us(NULL);
     fb_control_snapshot_t next = {
-        .sample_us = done,
         .previous = c->previous,
         .deadline = c->deadline,
         .session = c->session,
@@ -96,7 +97,33 @@ static void publish(const fb_controller_t* c, const fb_feedback_t* sample,
     memcpy(next.measured, c->measured, sizeof next.measured);
 
     portENTER_CRITICAL(&s_lock);
+    uint64_t done = clock_us(NULL);
+    if (!fb_control_checkpoint(c, sample, done)) {
+        portEXIT_CRITICAL(&s_lock);
+        fb_control_off(c, actuator);
+        next.state = c->state;
+        next.reason = c->reason;
+        next.disabled = c->disabled;
+        next.faults = c->faults;
+        next.deadline = next.idle_token = next.arm_epoch = 0;
+        next.valid = 0;
+        next.odom_valid = next.imu_fused = false;
+        portENTER_CRITICAL(&s_lock);
+    }
+    next.sample_us = done;
+    next.worst_us = c->worst_us;
+    uint64_t elapsed = done - sample->release;
     next.missed = s_latest.missed + (wakes ? wakes - 1U : 1U);
+    uint64_t latency = sample->start - sample->release;
+    uint64_t span = sample->end - sample->start;
+    uint64_t work = begin - sample->end;
+    if (latency > s_worst_wake && latency <= UINT32_MAX)
+        s_worst_wake = (uint32_t)latency;
+    if (span > s_worst_sample && span <= UINT32_MAX)
+        s_worst_sample = (uint32_t)span;
+    if (work > s_worst_work && work <= UINT32_MAX)
+        s_worst_work = (uint32_t)work;
+    s_worst_copy = s_copy;
     s_latest = next;
     s_boot = boot;
     ++s_latency[elapsed >= FB_PERIOD_US ? 100 : elapsed / 100];
@@ -106,6 +133,11 @@ static void publish(const fb_controller_t* c, const fb_feedback_t* sample,
             prior,    done};
     }
     portEXIT_CRITICAL(&s_lock);
+    /* Include construction and lock wait. Publish the previous copy cost on
+     * the next release, without another cross-core critical section. */
+    uint64_t copy = clock_us(NULL) - begin;
+    if (copy > s_copy && copy <= UINT32_MAX)
+        s_copy = (uint32_t)copy;
 }
 
 /** \brief           Single writer of PI state, baselines and motor commands. */
@@ -137,7 +169,7 @@ static void control_loop(void* arg) {
         fb_feedback_t bad = {
             .release = now, .start = now, .end = now, .missed = true};
         fb_control_step(c, &bad, &(fb_mailbox_t){0}, &actuator);
-        publish(c, &bad, 0, 0, FB_TIMER_FAILED);
+        publish(c, &bad, &actuator, 0, 0, FB_TIMER_FAILED);
         /* Keep task-owned storage valid even if the timer failed to drain. */
         for (;;) {
             vTaskSuspend(NULL);
@@ -164,7 +196,7 @@ static void control_loop(void* arg) {
         fb_drive_sample(&sample);
         fb_map_feedback(&s_board_mapping, &sample);
         fb_control_step(c, &sample, &commands, &actuator);
-        publish(c, &sample, wakes, prior, FB_READY);
+        publish(c, &sample, &actuator, wakes, prior, FB_READY);
         /* Coalesced notifications fault. Never replay stale control steps. */
         release += (uint64_t)wakes * FB_PERIOD_US;
     }
@@ -235,9 +267,12 @@ void fb_control_read_panel(fb_panel_input_t* out) {
 
 /** \brief           Copy the histogram before processing it at low priority. */
 static void report_timing(void) {
-    uint32_t total = 0, cumulative = 0, p99 = 0;
+    uint64_t total = 0, cumulative = 0;
+    uint32_t p50 = 0, p95 = 0, p99 = 0;
     uint32_t histogram[101];
     portENTER_CRITICAL(&s_lock);
+    unsigned wake = s_worst_wake, span = s_worst_sample;
+    unsigned work = s_worst_work, copy = s_worst_copy;
     fb_fault_trace_t f = s_first_fault;
     esp_err_t cleanup = s_timer_cleanup;
     memcpy(histogram, s_latency, sizeof histogram);
@@ -250,6 +285,10 @@ static void report_timing(void) {
     }
     for (int i = 0; i <= 100; ++i) {
         cumulative += histogram[i];
+        if (!p50 && 2 * cumulative >= total)
+            p50 = (i + 1) * 100;
+        if (!p95 && 20 * cumulative >= 19 * total)
+            p95 = (i + 1) * 100;
         if (cumulative >= total - total / 100) {
             p99 = (i + 1) * 100;
             break;
@@ -258,6 +297,10 @@ static void report_timing(void) {
     ESP_LOGI("timing", "cycles=%lu p99_bucket_us=%lu overrun=%lu",
              (unsigned long)total, (unsigned long)p99,
              (unsigned long)histogram[100]);
+    ESP_LOGI("timing",
+             "p50_us=%u p95_us=%u wake_us=%u sample_us=%u "
+             "work_us=%u copy_us=%u",
+             (unsigned)p50, (unsigned)p95, wake, span, work, copy);
     if (cleanup != ESP_OK) {
         ESP_LOGE("timing", "timer cleanup failed=%d", cleanup);
     }

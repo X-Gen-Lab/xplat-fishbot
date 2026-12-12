@@ -27,7 +27,8 @@ static bool propagate(fb_estimate_t* e, fb_planar_t start, fb_planar_t end,
             double value = p[3 * i + j] + f[i] * p[6 + j] +
                            f[j] * p[3 * i + 2] + f[i] * f[j] * p[8];
             for (int k = 0; k < 3; ++k)
-                value += g[i][k] * g[j][k] * e->twist_cov[4 * k];
+                for (int n = 0; n < 3; ++n)
+                    value += g[i][k] * g[j][n] * e->twist_cov[3 * k + n];
             if (!isfinite(value) || (i == j && value < 0))
                 return false;
             next[3 * i + j] = next[3 * j + i] = value;
@@ -49,17 +50,26 @@ bool fb_estimate_step(fb_controller_t* c, const fb_feedback_t* s,
     /* Independent endpoint quantization gives 1/6 tick squared. The
      * remaining noise floors are software model assumptions in SI units. */
     double dt = dt_us * 1e-6;
-    double q = 0;
-    for (int i = 0; i < 4; ++i) {
-        double step = g->meters_per_count[i] / dt;
-        q += step * step / 96;
-    }
     double k =
         .5 * (g->track_m + (g->type == FB_MECANUM_X ? g->wheelbase_m : 0));
-    double wheel = .03 * .03 + q / (k * k);
-    e.twist_cov[0] = q + .01 * .01;
-    e.twist_cov[4] = q + .02 * .02;
-    e.twist_cov[8] = wheel;
+    double* q = e.twist_cov;
+    memset(q, 0, sizeof e.twist_cov);
+    q[0] = .01 * .01;
+    q[4] = .02 * .02;
+    q[8] = .03 * .03;
+    for (int wheel = 0; wheel < 4; ++wheel) {
+        double step = g->meters_per_count[wheel] / dt;
+        double lateral = (wheel == 1 || wheel == 2) ? 1 : -1;
+        double column[] = {1, g->type == FB_MECANUM_X ? lateral : 0,
+                           (wheel % 2 ? 1 : -1) / k};
+        for (int i = 0; i < 3; ++i) {
+            for (int j = i; j < 3; ++j) {
+                q[3 * i + j] += step * step * column[i] * column[j] / 96;
+                q[3 * j + i] = q[3 * i + j];
+            }
+        }
+    }
+    double wheel = q[8];
     e.imu_fused = false;
     double rate = s->yaw_radps - c->cfg.gyro_bias_radps;
     uint32_t gap = s->imu_seq - e.imu_seq;
@@ -69,7 +79,9 @@ bool fb_estimate_step(fb_controller_t* c, const fb_feedback_t* s,
         const double gyro = .015 * .015;
         double weight = wheel / (wheel + gyro);
         v.yaw += weight * (rate - v.yaw);
-        e.twist_cov[8] = gyro * weight;
+        q[6] = q[2] = q[2] * (1 - weight);
+        q[7] = q[5] = q[5] * (1 - weight);
+        q[8] = gyro * weight;
         e.imu_us = s->imu_us;
         e.imu_seq = s->imu_seq;
         e.imu_fused = true;

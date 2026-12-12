@@ -149,6 +149,10 @@ void fb_plant_step(fb_plant_t* p, const fb_mailbox_t* m) {
                        .end = p->now + delay + 20,
                        .valid = 15u & ~p->invalid,
                        .missed = p->missed};
+    if (p->clock_us > s.start) {
+        s.start = p->clock_us;
+        s.end = s.start + 20;
+    }
     double dt = s.end > p->sample_us ? (s.end - p->sample_us) * 1e-6 : 0;
     if (dt > 0)
         mechanics(p, dt, &s);

@@ -2,6 +2,7 @@
 # Run without SDK, or add a checked XPlat checkout for export and host replay.
 set -euo pipefail
 ulimit -c 0
+unset PYTHONOPTIMIZE
 cd "$(dirname "$0")/.."
 export PYTHONDONTWRITEBYTECODE=1
 work=$(mktemp -d)
@@ -9,6 +10,7 @@ trap 'rm -rf -- "$work"' EXIT
 python3 -B scripts/layout.py
 python3 -B scripts/check_reference.py
 python3 -B tests/profile_test.py
+python3 -B tests/build_test.py
 python3 -B tests/acceptance/check_bench.py
 flags=(-std=c99 -Wall -Wextra -Werror -pedantic -O2
        -fsanitize=undefined -fno-sanitize-recover=all)
@@ -35,6 +37,7 @@ g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=undefined \
     -lm -o "$work/consumer"
 "$work/consumer"
 test_c "$work"/{control,estimate,motion,sensing}.c.o tests/control/control_test.c
+test_c "$work"/{control,estimate,motion}.c.o tests/control/estimate_test.c
 test_c "$work"/{panel,render,sensing}.c.o tests/panel/panel_test.c
 python3 -B scripts/preview.py "$work/pixels"
 mkdir "$work/driver" "$work/soc"

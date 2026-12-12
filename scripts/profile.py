@@ -35,7 +35,7 @@ def render(doc, pins):
             "no physical calibration evidence in this revision")
     require(control["max_feedback_mps"] > control["wheel_mps"] and
             sim["deadband"] < control["max_duty"], "invalid control envelope")
-    rate = max(control["accel_mps2"], control["decel_mps2"])
+    rate = min(control["accel_mps2"], control["decel_mps2"])
     n = math.ceil(2 * rate / (control["jerk_mps3"] * doc["period_us"] * 1e-6))
     require(1 <= n <= 32, "jerk bound requires too much history")
 

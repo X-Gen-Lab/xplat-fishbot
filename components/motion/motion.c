@@ -90,7 +90,7 @@ bool fb_plan_init(fb_planner_t* p, const fb_limits_t* l) {
           l->jerk_mps3 <= 20000))
         return false;
     const double interval = FB_PERIOD_US * 1e-6;
-    double width = ceil(2 * fmax(l->accel_mps2, l->decel_mps2) /
+    double width = ceil(2 * fmin(l->accel_mps2, l->decel_mps2) /
                         (l->jerk_mps3 * interval));
     if (!(width >= 1 && width <= FB_SMOOTH_MAX))
         return false;
@@ -116,9 +116,8 @@ bool fb_plan_step(fb_planner_t* p, const fb_geometry_t* g, const fb_limits_t* l,
     double fraction = 1;
     for (unsigned i = 0; i < 4; ++i) {
         double delta = goal[i] - p->ramp[i];
-        double rate = delta * p->ramp[i] < 0 ? l->decel_mps2 : l->accel_mps2;
-        if (goal[i] * p->ramp[i] < 0)
-            rate = fmin(rate, l->accel_mps2);
+        /* A reversal can occur inside any future smoothing window. */
+        double rate = fmin(l->accel_mps2, l->decel_mps2);
         if (delta)
             fraction =
                 fmin(fraction, rate * (FB_PERIOD_US * 1e-6) / fabs(delta));

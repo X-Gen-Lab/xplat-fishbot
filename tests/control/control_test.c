@@ -410,6 +410,18 @@ static void monotonic(void) {
     r.m.drive.deadline -= 100000;
     step(&r);
     assert(r.c.state == FB_STOP && r.c.reason == FB_BAD_COMMAND);
+    arm(&r);
+    assert(fb_control_retune(&r.c, 1, 0));
+    send(&r, .1);
+    step(&r);
+    assert(fb_control_retune(&r.c, 2, 0));
+    for (int j = 0; j < 3; ++j) {
+        for (int i = 0; i < 4; ++i)
+            r.f.count[i] += 5 * s_standard.encoder_sign[i];
+        step(&r);
+        assert(fabs(r.c.duty[1]) < 1e-12);
+        assert(fb_control_retune(&r.c, j < 1 ? 2 : 3, 0));
+    }
     puts("PASS commit clock, held revoke, interrupted stall and receipt order");
 }
 

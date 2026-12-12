@@ -89,6 +89,7 @@ typedef struct {
     fb_drive_state_t state;
     fb_drive_reason_t reason;
     uint64_t session, generation, idle_token, arm_epoch, request_id, last_seq;
+    uint64_t checked_us;
     uint64_t last_receipt, armed_since, deadline, previous, prev_release,
         stop_since, idle_since, quiet_since;
     uint32_t counts[4], cycle, worst_us, faults, stall_us[4];
@@ -142,6 +143,24 @@ void fb_control_init(fb_controller_t* c, const fb_calibration_t* cfg);
  *                  would exceed integrator headroom or a gain is invalid.
  */
 bool fb_control_retune(fb_controller_t* c, double kp, double ki);
+
+/**
+ * \brief           Recheck the control deadline at the publication boundary.
+ * \param[in,out]   c: Exclusive worker state following this release.
+ * \param[in]       s: Same immutable feedback as the control step.
+ * \param[in]       now: Current monotonic microseconds.
+ * \return          False requests immediate off outside all snapshot locks.
+ *                  On failure the estimate is invalidated and grants expire.
+ */
+bool fb_control_checkpoint(fb_controller_t* c, const fb_feedback_t* s,
+                           uint64_t now);
+
+/**
+ * \brief           Reset drive state and record the shutdown outcome.
+ * \param[in,out]   c: Controller after denial, withdrawal or fault.
+ * \param[in]       a: Synchronous worker port. No locks may be held.
+ */
+void fb_control_off(fb_controller_t* c, const fb_actuator_t* a);
 
 /**
  * \brief           Run one release on the control worker, without blocking.

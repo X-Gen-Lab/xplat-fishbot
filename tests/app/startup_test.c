@@ -200,6 +200,10 @@ void vTaskDelay(unsigned ms) {
 }
 
 int64_t esp_timer_get_time(void) {
+    static int s_reads;
+    if (s_in_worker && s_now == 520030 && ++s_reads == 2 &&
+        fail("publish-late"))
+        s_now = 530000;
     return (int64_t)s_now;
 }
 
@@ -321,11 +325,14 @@ static void check_worker(void) {
         fail("timer-create") || fail("timer-start") || fail("timer-delete");
     bool timing = timer || fail("timeout") || fail("skipped");
     assert(panel.boot == (timer ? FB_TIMER_FAILED : FB_READY));
-    assert(s_off == (timer ? 1U : 2U));
+    assert(s_off == (timer ? 1U : fail("publish-late") ? 3U : 2U));
     assert(s_deletes == (unsigned)(timer && !fail("timer-create")));
     assert(s_timer_leak_reported == fail("timer-delete"));
     assert(copy.missed == (unsigned)timing);
-    if (timing || fail("partial") || fail("off")) {
+    if (fail("publish-late")) {
+        assert(copy.reason == FB_TIMING && copy.state == FB_FAULT);
+        assert(!copy.valid && copy.disabled && copy.worst_us == 10000);
+    } else if (timing || fail("partial") || fail("off")) {
         assert(copy.state == FB_FAULT && !copy.valid);
         assert(copy.reason == (timing            ? FB_TIMING
                                : fail("partial") ? FB_BAD_SAMPLE

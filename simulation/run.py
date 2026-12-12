@@ -70,6 +70,9 @@ def evaluate(name, case, rows):
 
     check(all(state(r) in (1, 2) and r["disabled"] for r in rows[:14]),
           "unsafe boot or handshake")
+    check(all(a["clock_us"] <= b["us"] <= b["clock_us"] for a, b in zip(rows, rows[1:])),
+          "time regression")
+    check(all(not r["fused"] or r["odom_valid"] for r in rows), "invalid fused status")
     check(state(rows[AT-1]) == 3, "did not reach RUN")
     check(all(r["var_yaw"] > 0 and math.isfinite(r["var_yaw"]) for r in rows[1:]),
           "missing uncertainty")
@@ -129,14 +132,15 @@ def evaluate(name, case, rows):
     result = dict(wheel_mae_mps=statistics.mean(errors), peak_position_error_m=estimate,
                   peak_yaw_error_rad=yaw, timeline=timeline)
     if name == "straight":
-        averages = [statistics.mean(r["vx"] for r in rows[i-9:i+1])
+        averages = [statistics.mean(r["body_vx"] for r in rows[i-9:i+1])
                     for i in range(9, len(rows))]
         settled = (10 + max(i for i, v in enumerate(averages) if abs(v - .10) > .01) - 14) * .01
         overshoot = max(0, max(averages) - .1)
-        steady = statistics.mean(abs(r["vx"] - .1) for r in rows[314:])
-        check(steady <= .0103133 and settled <= 2.8 and overshoot <= .0103133,
+        encoder = statistics.mean(abs(r["vx"] - .1) for r in rows[314:])
+        steady = statistics.mean(abs(r["body_vx"] - .1) for r in rows[314:])
+        check(max(encoder, steady) <= .0103133 and settled <= 2.8 and overshoot <= .0103133,
               f"step metrics {steady}, {settled}, {overshoot}")
-        result.update(settling_s=settled, overshoot_mps=overshoot, steady_mae_mps=steady)
+        result.update(encoder_mae_mps=encoder, settling_s=settled, overshoot_mps=overshoot, steady_mae_mps=steady)
     return result
 
 
