@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "kind": "target",
+  "id": "motion-host",
+  "board": "linux-x86-64",
+  "revision": "contract-v1",
+  "domain": "posix",
+  "image": "app",
+  "backend": "gnu",
+  "config": {
+    "tools": {
+      "gcc": "gcc",
+      "objdump": "objdump"
+    },
+    "triple": "x86_64*linux*",
+    "abi": [],
+    "cflags": [],
+    "ldflags": [
+      "-no-pie"
+    ],
+    "libs": [
+      "m"
+    ],
+    "runtime_files": [
+      "libgcc.a",
+      "crt1.o",
+      "crti.o",
+      "crtbegin.o",
+      "crtend.o",
+      "crtn.o",
+      "libc.so",
+      "libm.so"
+    ],
+    "outputs": {},
+    "memory_regions": {}
+  },
+  "test": {
+    "executor": "host"
+  },
+  "abi": {
+    "architecture_id": "x86-64"
+  }
+}

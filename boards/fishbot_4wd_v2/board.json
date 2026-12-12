@@ -1,0 +1,225 @@
+{
+  "schema": 1,
+  "kind": "board",
+  "id": "fishbot-4wd",
+  "revision": "v2-reference",
+  "soc": "@xplat/platform/hardware/socs/esp32s3.json",
+  "clocks": {
+    "apb": 80000000
+  },
+  "console": "console",
+  "onboard": [
+    "m1-in1",
+    "m1-in2",
+    "m1-p3",
+    "m1-p4",
+    "m2-in1",
+    "m2-in2",
+    "m2-p3",
+    "m2-p4",
+    "m3-in1",
+    "m3-in2",
+    "m3-p3",
+    "m3-p4",
+    "m4-in1",
+    "m4-in2",
+    "m4-p3",
+    "m4-p4",
+    "imu",
+    "led"
+  ],
+  "reserved": {
+    "m1-in1": [
+      "gpio.GPIO4"
+    ],
+    "m1-in2": [
+      "gpio.GPIO5"
+    ],
+    "m1-p3": [
+      "gpio.GPIO6"
+    ],
+    "m1-p4": [
+      "gpio.GPIO7"
+    ],
+    "m2-in1": [
+      "gpio.GPIO15"
+    ],
+    "m2-in2": [
+      "gpio.GPIO16"
+    ],
+    "m2-p3": [
+      "gpio.GPIO17"
+    ],
+    "m2-p4": [
+      "gpio.GPIO18"
+    ],
+    "m3-in1": [
+      "gpio.GPIO8"
+    ],
+    "m3-in2": [
+      "gpio.GPIO3"
+    ],
+    "m3-p3": [
+      "gpio.GPIO20"
+    ],
+    "m3-p4": [
+      "gpio.GPIO19"
+    ],
+    "m4-in1": [
+      "gpio.GPIO46"
+    ],
+    "m4-in2": [
+      "gpio.GPIO9"
+    ],
+    "m4-p3": [
+      "gpio.GPIO10"
+    ],
+    "m4-p4": [
+      "gpio.GPIO11"
+    ],
+    "imu": [
+      "gpio.GPIO12",
+      "gpio.GPIO13"
+    ],
+    "led": [
+      "gpio.GPIO48"
+    ]
+  },
+  "routes": {
+    "console": {
+      "instance": "uart.UART0",
+      "pins": {
+        "tx": "gpio.GPIO43",
+        "rx": "gpio.GPIO44"
+      },
+      "function": 0
+    },
+    "m1-in1": {
+      "instance": "gpio.GPIO4",
+      "pins": {
+        "io": "gpio.GPIO4"
+      },
+      "function": 1
+    },
+    "m1-in2": {
+      "instance": "gpio.GPIO5",
+      "pins": {
+        "io": "gpio.GPIO5"
+      },
+      "function": 1
+    },
+    "m1-p3": {
+      "instance": "gpio.GPIO6",
+      "pins": {
+        "io": "gpio.GPIO6"
+      },
+      "function": 1
+    },
+    "m1-p4": {
+      "instance": "gpio.GPIO7",
+      "pins": {
+        "io": "gpio.GPIO7"
+      },
+      "function": 1
+    },
+    "m2-in1": {
+      "instance": "gpio.GPIO15",
+      "pins": {
+        "io": "gpio.GPIO15"
+      },
+      "function": 1
+    },
+    "m2-in2": {
+      "instance": "gpio.GPIO16",
+      "pins": {
+        "io": "gpio.GPIO16"
+      },
+      "function": 1
+    },
+    "m2-p3": {
+      "instance": "gpio.GPIO17",
+      "pins": {
+        "io": "gpio.GPIO17"
+      },
+      "function": 1
+    },
+    "m2-p4": {
+      "instance": "gpio.GPIO18",
+      "pins": {
+        "io": "gpio.GPIO18"
+      },
+      "function": 1
+    },
+    "m3-in1": {
+      "instance": "gpio.GPIO8",
+      "pins": {
+        "io": "gpio.GPIO8"
+      },
+      "function": 1
+    },
+    "m3-in2": {
+      "instance": "gpio.GPIO3",
+      "pins": {
+        "io": "gpio.GPIO3"
+      },
+      "function": 1
+    },
+    "m3-p3": {
+      "instance": "gpio.GPIO20",
+      "pins": {
+        "io": "gpio.GPIO20"
+      },
+      "function": 1
+    },
+    "m3-p4": {
+      "instance": "gpio.GPIO19",
+      "pins": {
+        "io": "gpio.GPIO19"
+      },
+      "function": 1
+    },
+    "m4-in1": {
+      "instance": "gpio.GPIO46",
+      "pins": {
+        "io": "gpio.GPIO46"
+      },
+      "function": 1
+    },
+    "m4-in2": {
+      "instance": "gpio.GPIO9",
+      "pins": {
+        "io": "gpio.GPIO9"
+      },
+      "function": 1
+    },
+    "m4-p3": {
+      "instance": "gpio.GPIO10",
+      "pins": {
+        "io": "gpio.GPIO10"
+      },
+      "function": 1
+    },
+    "m4-p4": {
+      "instance": "gpio.GPIO11",
+      "pins": {
+        "io": "gpio.GPIO11"
+      },
+      "function": 1
+    },
+    "imu": {
+      "instance": "i2c.I2C0",
+      "pins": {
+        "sda": "gpio.GPIO12",
+        "scl": "gpio.GPIO13"
+      },
+      "function": 1
+    },
+    "led": {
+      "instance": "gpio.GPIO48",
+      "pins": {
+        "io": "gpio.GPIO48"
+      },
+      "function": 1
+    }
+  }
+}

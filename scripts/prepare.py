@@ -1,0 +1,125 @@
+"""XPlat v0.6.0 resolve -> checked pin table -> native ESP-IDF stage."""
+import argparse
+import hashlib
+from layout import BOARD, EXPORT, child, inspect_tree, json_file, require
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+from check_board import ROOT, resolve, signals_of, verify
+
+
+def pin_table(plan):
+    verify(plan)
+    s = signals_of(plan)
+    rows = []
+    for i in range(1, 5):
+        row = [s[f"m{i}-{key}"] for key in ("in1", "in2", "p3", "p4")]
+        rows.append("    {" + ", ".join(map(str, row)) + "}")
+    return ("/* Generated from resolved board routes. See scripts/prepare.py. */\n"
+            "#ifndef FISHBOT_PINS_H\n#define FISHBOT_PINS_H\n"
+            "static const int motor_pins[4][4] = {\n" + ",\n".join(rows) + "\n};\n"
+            f"enum {{ TRIG_PIN = {s['sonar.trig']}, ECHO_PIN = {s['sonar.echo']} }};\n#endif\n")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("xplat", type=Path)
+    parser.add_argument("--write-pins", action="store_true")
+    parser.add_argument("--stage", type=Path)
+    args = parser.parse_args()
+    inspect_tree()
+    repo = args.xplat.resolve()
+    rev = subprocess.check_output(["git", "-C", repo, "rev-parse", "HEAD"], text=True).strip()
+    if rev != json_file(ROOT / "dependencies/xplat.lock.json")["revision"]:
+        raise ValueError("XPlat checkout must be v0.6.0")
+    require(not subprocess.check_output(["git", "-C", repo, "status",
+            "--porcelain", "--untracked-files=normal"]), "dirty XPlat checkout")
+    cli = repo / "xplat.py"
+    with tempfile.TemporaryDirectory() as tmp:
+        plan = resolve(cli, ROOT, Path(tmp) / "resolved.json")
+        header = ROOT / "ports/esp_idf/private/board_pins.h"
+        pins = pin_table(plan)
+        if args.write_pins:
+            header.write_text(pins, encoding="utf-8")
+        if header.read_text(encoding="utf-8") != pins:
+            raise ValueError("board_pins.h differs from resolved IR")
+        if not args.stage:
+            return
+        stage = args.stage.absolute()
+        require(not stage.exists() and stage.resolve() == stage, "stage must be new")
+        export = Path(tmp) / "export"
+        subprocess.run([sys.executable, cli, "idf", "export", "--module", "fishbot.board",
+                        "--project", ROOT / "project.json", "--out-dir", export], check=True)
+        check_export(plan, export)
+        with tempfile.TemporaryDirectory(dir=stage.parent) as staging:
+            job = Path(staging) / "product"
+            assemble(plan, job)
+            shutil.copytree(export, job / "components")
+            shutil.copy2(Path(tmp) / "resolved.json", job / "resolved.json")
+            job.rename(stage)
+
+
+def check_export(plan, export):
+    info = json_file(export / "xplat-components.json")
+    require(sorted(info["components"]) == sorted(EXPORT), "unexpected export closure")
+    files = {p.relative_to(export).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+             for p in export.rglob("*") if p.is_file() and p != export / "xplat-components.json"}
+    require(info["files"] == files, "unexpected export contents")
+    expected = {src for key in EXPORT for field in ("sources", "headers")
+                for src in plan["packages"][key][field] if src.startswith("project/")}
+    paths = [name.split("/tree/")[1] for name in files if "/tree/project/" in name]
+    require(sorted(paths) == sorted(expected), "missing or duplicate component source")
+    for name in files:
+        if "/tree/project/" in name:
+            require((export / name).read_bytes() ==
+                    child(ROOT, name.split("/tree/project/")[1]).read_bytes(),
+                    f"export drift: {name}")
+
+
+def assemble(plan, stage):
+    spec = plan["packages"][plan["application"]]
+    template = ROOT / "integrations/microros"
+    main = stage / "main"
+    main.mkdir(parents=True)
+    for name in ("CMakeLists.txt", "defaults", "app-colcon.meta"):
+        shutil.copyfile(child(template, name), stage / name)
+    for file in (template / "main").iterdir():
+        if file.suffix in {".c", ".h"} or file.name == "CMakeLists.txt":
+            shutil.copyfile(child(template / "main", file.name), main / file.name)
+    for path, content in plan["generated"].items():
+        require(path in {"generated/xp_devices.c", "generated/xp_devices.h"}, path)
+        dest = main / Path(path).name
+        require(not dest.exists(), f"reserved path: {dest}")
+        dest.write_text(content, encoding="utf-8")
+    require(set(plan["generated"]) == {"generated/xp_devices.c", "generated/xp_devices.h"},
+            "device bindings missing")
+    for path in spec["sources"] + spec["headers"]:
+        require(path.startswith("project/src/"), path)
+        name = path.removeprefix("project/src/")
+        src = child(ROOT / "src", name)
+        dest = main / name
+        require(not dest.exists(), f"stage collision: {dest}")
+        dest.parent.mkdir(exist_ok=True, parents=True)
+        shutil.copyfile(src, dest)
+    cmake = main / "app_sources.cmake"
+    files = " ".join(x.removeprefix("project/src/") for x in spec["sources"])
+    inc = plan["esp_idf"]["components"]["main"]["include_dirs"]
+    require(inc == ["project/src/app"], "unexpected app include dirs")
+    cmake.write_text(f"set(FISHBOT_APP_SOURCES {files})\n"
+                     f"set(FISHBOT_APP_INCLUDES {inc[0].removeprefix('project/src/')})\n")
+    shutil.copyfile(ROOT / BOARD / "idf.defaults", stage / "idf.defaults")
+    package = ROOT / "ros2/src/fishbot_interfaces"
+    require({p.name for p in (package / "msg").iterdir()} ==
+            {"Permit.msg", "DriveCommand.msg", "Feedback.msg"}, "unexpected ROS contract")
+    for name in ["package.xml", "CMakeLists.txt", "msg/Permit.msg",
+                 "msg/DriveCommand.msg", "msg/Feedback.msg"]:
+        dest = stage / "extra_ros_packages/fishbot_interfaces" / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(child(package, name), dest)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,123 @@
+/**
+ * \file            control.h
+ * \brief           Single-worker command, feedback and output contract.
+ * \author          FishBot maintainers
+ */
+
+#ifndef FISHBOT_CONTROL_H
+#define FISHBOT_CONTROL_H
+#include "fishbot/motion.h"
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+enum { FB_PERIOD_US = 10000, FB_MAX_TTL_US = 250000 };
+typedef enum {
+    FB_BOOT,
+    FB_IDLE,
+    FB_ARMED,
+    FB_RUN,
+    FB_STOP,
+    FB_FAULT
+} fb_drive_state_t;
+typedef enum {
+    FB_OKAY,
+    FB_REVOKED,
+    FB_DISCONNECTED,
+    FB_EXPIRED,
+    FB_BAD_COMMAND,
+    FB_BAD_CONFIG,
+    FB_TIMING,
+    FB_BAD_SAMPLE,
+    FB_STALLED,
+    FB_ESTOP,
+    FB_WRITE_FAILED,
+    FB_OFF_FAILED,
+    FB_STOP_TIMEOUT,
+    FB_BAD_MATH
+} fb_drive_reason_t;
+
+typedef struct {
+    fb_geometry_t g;
+    int motor_sign[4], encoder_sign[4];
+    double kp, ki, max_duty, max_feedback_mps;
+    unsigned
+        channel_mask; /* 1 for the isolated M1 fixture or 15 for the chassis */
+    bool commissioned;
+} fb_calibration_t;
+
+typedef struct {
+    uint64_t session, token, seq, received, deadline;
+    fb_planar_t velocity;
+    uint32_t source_age_us;
+} fb_request_t;
+typedef struct {
+    uint64_t session; /* 0 when link or clock is unavailable */
+    bool revoke, emergency, has_enable, has_drive;
+    fb_request_t enable, drive; /* token is idle_token or arm_epoch */
+} fb_mailbox_t;
+typedef struct {
+    uint64_t release, start, end;
+    uint32_t count[4]; /* modulo 2^32 */
+    unsigned valid;
+    bool missed;
+} fb_feedback_t;
+typedef struct {
+    void* ctx;
+    uint64_t (*clock_us)(void*);
+    bool (*cancelled)(void*);
+    bool (*write)(void*, unsigned wheel, double signed_duty);
+    bool (*off)(void*);
+} fb_actuator_t;
+typedef struct {
+    fb_calibration_t cfg;
+    fb_drive_state_t state;
+    fb_drive_reason_t reason;
+    uint64_t session, generation, idle_token, arm_epoch, request_id, last_seq;
+    uint64_t armed_since, deadline, previous, prev_release, stop_since,
+        idle_since, quiet_since;
+    uint32_t counts[4], cycle, worst_us, faults, stall_us[4];
+    bool baseline, disabled, odom_valid;
+    int direction[4];
+    uint32_t quiet_us[4], reversing_us[4];
+    unsigned failed_wheel, write_mask;
+    double measured[4], integral[4], duty[4];
+    fb_planar_t pose, twist, cmd;
+} fb_controller_t;
+
+/**
+ * \brief           Bound remaining command lifetime at reception.
+ * \param[in,out]   r: Request storage. Failure clears its deadline.
+ * \param[in]       issued: Sender epoch time in microseconds.
+ * \param[in]       epoch_now: Synchronized receiver time in microseconds.
+ * \param[in]       ttl_ms: Sender lifetime, capped at 250 ms.
+ * \param[in]       uncertainty_us: Extra age deducted before acceptance.
+ * \param[in]       received: Local monotonic receipt time in microseconds.
+ * \return          False rejects stale, future or overflowing deadlines.
+ */
+bool fb_command_window(fb_request_t* r, uint64_t issued, uint64_t epoch_now,
+                       uint32_t ttl_ms, uint32_t uncertainty_us,
+                       uint64_t received);
+
+/**
+ * \brief           Initialize private worker state or latch a config fault.
+ * \param[out]      c: Exclusive controller, retained by the caller.
+ * \param[in]       cfg: Static calibration copied during startup.
+ */
+void fb_control_init(fb_controller_t* c, const fb_calibration_t* cfg);
+
+/**
+ * \brief           Run one release on the control worker, without blocking.
+ * \param[in,out]   c: Exclusive persistent controller, never shared.
+ * \param[in]       s: Immutable sample, timestamps in monotonic us.
+ * \param[in]       m: Borrowed commands for this cycle only.
+ * \param[in]       a: Synchronous callbacks with borrowed context.
+ * \note            Failures request off and preserve first fault.
+ *                  All parameters are required and non-overlapping.
+ */
+void fb_control_step(fb_controller_t* c, const fb_feedback_t* s,
+                     const fb_mailbox_t* m, const fb_actuator_t* a);
+#ifdef __cplusplus
+}
+#endif
+#endif

@@ -1,0 +1,23 @@
+{
+  "schema": 2,
+  "kind": "component",
+  "id": "fishbot.panel",
+  "version": "0.1.0",
+  "sources": [
+    "panel.c",
+    "render.c"
+  ],
+  "headers": [
+    "include/fishbot/panel.h"
+  ],
+  "dependencies": [
+    "chassis.control",
+    "chassis.sensing"
+  ],
+  "provides": {},
+  "requires": {},
+  "uses": [],
+  "include_dirs": [
+    "include"
+  ]
+}

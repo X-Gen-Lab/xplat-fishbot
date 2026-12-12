@@ -1,0 +1,16 @@
+{
+  "schema": 2,
+  "kind": "component",
+  "id": "test.motion",
+  "version": "0.1.0",
+  "sources": [
+    "test_motion.c"
+  ],
+  "headers": [],
+  "dependencies": [
+    "chassis.motion"
+  ],
+  "provides": {},
+  "requires": {},
+  "uses": []
+}

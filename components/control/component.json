@@ -1,0 +1,21 @@
+{
+  "schema": 2,
+  "kind": "component",
+  "id": "chassis.control",
+  "version": "0.1.0",
+  "sources": [
+    "control.c"
+  ],
+  "headers": [
+    "include/fishbot/control.h"
+  ],
+  "dependencies": [
+    "chassis.motion"
+  ],
+  "provides": {},
+  "requires": {},
+  "uses": [],
+  "include_dirs": [
+    "include"
+  ]
+}

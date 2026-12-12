@@ -1,0 +1,15 @@
+{
+  "schema": 2,
+  "name": "fishbot-motion-check",
+  "target": "motion-host",
+  "target_manifests": [
+    "tests/motion/math-host.json"
+  ],
+  "profile": "host",
+  "application": "test.motion",
+  "manifests": [
+    "components/motion/component.json",
+    "tests/motion/component.json"
+  ],
+  "providers": {}
+}

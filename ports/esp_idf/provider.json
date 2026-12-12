@@ -1,0 +1,70 @@
+{
+  "schema": 2,
+  "kind": "provider",
+  "id": "fishbot.board",
+  "version": "0.1.0",
+  "sources": [
+    "drive.c",
+    "sensors.c"
+  ],
+  "headers": [
+    "include/fishbot/drive.h",
+    "include/fishbot/board.h",
+    "private/board_pins.h"
+  ],
+  "dependencies": [
+    "chassis.control",
+    "chassis.sensing",
+    "fishbot.panel"
+  ],
+  "requires": {
+    "device.idf-i2c": 1,
+    "device.idf-gpio": 1
+  },
+  "provides": {
+    "fishbot.hardware": 1
+  },
+  "uses": [
+    "threads"
+  ],
+  "abi": {
+    "soc_id": "esp32s3"
+  },
+  "hardware_claims": [
+    {
+      "resource": "pcnt.UNIT",
+      "requires": {
+        "units": 4
+      }
+    },
+    {
+      "resource": "rmt.RX",
+      "requires": {
+        "units": 1
+      }
+    }
+  ],
+  "esp_idf": {
+    "requires": [
+      "freertos",
+      "esp_common"
+    ],
+    "priv_requires": [
+      "esp_driver_gpio",
+      "esp_driver_mcpwm",
+      "esp_driver_pcnt",
+      "esp_driver_rmt",
+      "esp_timer",
+      "esp_rom",
+      "esp_driver_i2c",
+      "log"
+    ],
+    "priv_include_dirs": [
+      "private"
+    ]
+  },
+  "include_dirs": [
+    "include",
+    "private"
+  ]
+}

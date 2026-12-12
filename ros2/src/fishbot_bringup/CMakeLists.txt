@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.8)
+project(fishbot_bringup)
+find_package(ament_cmake REQUIRED)
+install(PROGRAMS bridge.py DESTINATION lib/${PROJECT_NAME} RENAME bridge)
+install(DIRECTORY launch urdf DESTINATION share/${PROJECT_NAME})
+ament_package()

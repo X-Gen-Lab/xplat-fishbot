@@ -1,0 +1,53 @@
+{
+  "schema": 2,
+  "name": "fishbot-four-wheel",
+  "target": "fishbot-s3-v2",
+  "target_manifests": [
+    "boards/fishbot_4wd_v2/target.json"
+  ],
+  "profile": "standard",
+  "application": "fishbot.app",
+  "manifests": [
+    "src/component.json",
+    "components/motion/component.json",
+    "components/control/component.json",
+    "components/sensing/component.json",
+    "components/panel/component.json",
+    "@xplat/platform/contracts/core/component.json",
+    "@xplat/platform/providers/native/esp-idf/io/provider.json",
+    "ports/esp_idf/provider.json"
+  ],
+  "providers": {},
+  "hardware": {
+    "devices": {
+      "imu-bus": {
+        "route": "imu",
+        "params": {
+          "frequency_hz": 100000
+        }
+      },
+      "status-led": {
+        "route": "led",
+        "params": {
+          "output": true
+        }
+      }
+    },
+    "bindings": {
+      "fishbot.app": {
+        "inertial": "imu-bus",
+        "status": "status-led"
+      }
+    },
+    "claims": [
+      {
+        "owner": "sonar.trig",
+        "resource": "gpio.GPIO21"
+      },
+      {
+        "owner": "sonar.echo",
+        "resource": "gpio.GPIO47"
+      }
+    ]
+  }
+}

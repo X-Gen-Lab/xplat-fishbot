@@ -1,0 +1,88 @@
+/**
+ * \file            driver_test.c
+ * \brief           Inject each driver acquisition and release failure.
+ * \author          FishBot maintainers
+ * \version         1.0.0
+ * \date            2026-12-13
+ * \copyright       See repository notices for applicable terms.
+ */
+
+#include "fishbot/drive.h"
+#include "mock_idf.h"
+#include <assert.h>
+#include <math.h>
+#include <stdio.h>
+
+static int s_handles[40], s_count, s_calls, s_fail;
+
+/** \brief           Fail one selected SDK call. */
+static int test(void) {
+    return ++s_calls == s_fail;
+}
+int mock_pin(int gpio, int level) {
+    assert(gpio > 0 && level >= 0);
+    return test();
+}
+int allocate(const void* cfg, int** out) {
+    assert(cfg && out && !*out && s_count < 40);
+    if (test())
+        return 1;
+    *out = &s_handles[s_count++];
+    **out = 1;
+    return 0;
+}
+int release(int* h) {
+    assert(s_count && h == &s_handles[s_count - 1] && *h);
+    if (test())
+        return 1;
+    --s_count;
+    *h = 0;
+    return 0;
+}
+int operation(int* h, ...) {
+    assert(h && *h);
+    return test();
+}
+int read_count(int* h, int* n) {
+    *n = -3;
+    return operation(h);
+}
+int64_t esp_timer_get_time(void) {
+    return 10000;
+}
+
+/** \brief           Inject each driver acquisition and release failure. */
+int main(void) {
+    assert(fb_drive_open() && s_count == 30 && !fb_drive_open());
+    int init_calls = s_calls;
+    assert(fb_drive_write(NULL, 0, .2) && fb_drive_write(NULL, 2, -.5));
+    assert(!fb_drive_write(NULL, 4, 0) && !fb_drive_write(NULL, 1, NAN));
+    fb_feedback_t s = {0};
+    fb_drive_sample(&s);
+    assert(s.valid == 15 && s.count[2] == UINT32_MAX - 2);
+    s_fail = s_calls + 3;
+    fb_drive_sample(&s);
+    assert(s.valid == 11);
+    s_calls = 0;
+    s_fail = 0;
+    assert(fb_drive_close() && !s_count);
+    int close_calls = s_calls;
+    for (int n = 1; n <= init_calls; ++n) {
+        s_calls = 0;
+        s_fail = n;
+        assert(!fb_drive_open() && !s_count && !fb_drive_write(NULL, 0, .1));
+        assert(fb_drive_open() && fb_drive_close() && !s_count);
+    }
+    for (int n = 1; n <= close_calls; ++n) {
+        s_fail = 0;
+        assert(fb_drive_open());
+        s_calls = 0;
+        s_fail = n;
+        assert(!fb_drive_close() && !fb_drive_open());
+        assert(!fb_drive_write(NULL, 0, .1) && fb_drive_close() && !s_count);
+    }
+    printf("PASS T04 actual drive.c with IDF mocks, %d init and %d cleanup "
+           "failures, 30 handles\n",
+           init_calls, close_calls);
+    return 0;
+}

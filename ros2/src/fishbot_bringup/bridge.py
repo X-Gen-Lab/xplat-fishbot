@@ -1,0 +1,273 @@
+#!/usr/bin/env python3
+"""One source per arm epoch. Receipt time is only a proxy for unstamped Twist."""
+from math import cos, sin, isfinite
+from time import monotonic_ns, time_ns
+
+import rclpy
+from rclpy.node import Node
+from rclpy.executors import ExternalShutdownException
+from rclpy.qos import QoSProfile, ReliabilityPolicy
+from rclpy.time import Time
+from geometry_msgs.msg import Twist, TransformStamped
+from nav_msgs.msg import Odometry
+from sensor_msgs.msg import Imu, Range, LaserScan
+from std_srvs.srv import SetBool
+from tf2_msgs.msg import TFMessage
+from tf2_ros import TransformBroadcaster
+from fishbot_interfaces.msg import Feedback, DriveCommand, Permit
+
+IDLE, ARMED, RUN = 1, 2, 3
+ZERO = (0., 0., 0.)
+LATEST = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
+
+
+def mono():
+    return monotonic_ns() // 1000
+
+
+def utc():
+    return time_ns() // 1000
+
+
+def stamp(us):
+    return Time(nanoseconds=us * 1000).to_msg()
+
+
+class Bridge(Node):
+    def __init__(self):
+        super().__init__('fishbot_bridge')
+        self.state = None
+        self.status_at = self.scan_at = self.map_at = 0
+        self.last_imu = self.last_range = self.last_odom = 0
+        self.frames = {}
+        self.source = None
+        self.revoking = False
+        self.revoke_at = self.revoke_session = self.revoke_token = 0
+        self.epoch = self.request = self.pending = self.seq = self.sent = 0
+        self.nav_ready = self.declare_parameter('navigation_calibrated', False).value
+        self.permits = self.create_publisher(Permit, '/fishbot/permit', 1)
+        self.drives = self.create_publisher(DriveCommand, '/fishbot/drive', LATEST)
+        self.odom = self.create_publisher(Odometry, '/odom', 5)
+        self.imu = self.create_publisher(Imu, '/imu/data_raw', LATEST)
+        self.sonar = self.create_publisher(Range, '/range', LATEST)
+        self.tf = TransformBroadcaster(self)
+        for name in ('teleop', 'nav'):
+            self.create_subscription(Twist, '/' + name + '/cmd_vel',
+                                     lambda t, src=name: self.command(src, t), LATEST)
+        self.create_subscription(Feedback, '/fishbot/status', self.feedback, LATEST)
+        self.create_subscription(LaserScan, '/scan', self.scan, LATEST)
+        self.create_subscription(TFMessage, '/tf', self.transforms, 10)
+        self.create_service(SetBool, '/fishbot/enable', self.enable)
+        self.create_timer(.05, self.tick)
+
+    @staticmethod
+    def recent(t, budget):
+        return 0 < t and 0 <= utc() - t < budget
+
+    def scan(self, scan):
+        if self.source == 'nav' and not self.nav_ok():
+            self.stop()
+        valid = any(isfinite(x) and scan.range_min <= x <= scan.range_max for x in scan.ranges)
+        self.scan_at = (Time.from_msg(scan.header.stamp).nanoseconds // 1000
+                        if valid and scan.header.frame_id == 'laser' else 0)
+        if self.source == 'nav' and not self.nav_ok():
+            self.stop()
+
+    def transforms(self, msg):
+        if self.source == 'nav' and not self.nav_ok():
+            self.stop()
+        for t in msg.transforms:
+            if t.header.frame_id == 'map' and t.child_frame_id == 'odom':
+                self.map_at = Time.from_msg(t.header.stamp).nanoseconds // 1000
+                if self.source == 'nav' and not self.nav_ok():
+                    self.stop()
+
+    @staticmethod
+    def valid_odom(frame):
+        return (frame is not None and frame.odom_valid
+                and all(map(isfinite, (*frame.pose, *frame.twist))))
+
+    def nav_ok(self):
+        return (self.nav_ready and self.recent(self.scan_at, 300000)
+                and self.recent(self.map_at, 500000) and self.valid_odom(self.state))
+
+    def command(self, src, twist):
+        v = (twist.linear.x, twist.linear.y, twist.angular.z)
+        if not all(map(isfinite, v)) or any((twist.angular.x, twist.angular.y, twist.linear.z)):
+            self.frames.pop(src, None)
+            if self.source == src:
+                self.stop()
+            return
+        if self.source == 'nav' and src == 'teleop':
+            self.stop()
+        now = mono()
+        if self.source == src:
+            previous = self.frames[src][0] if src in self.frames else self.pending
+            if now - previous >= 150000 or not self.healthy():
+                self.stop()
+        if not self.revoking:
+            self.frames[src] = now, utc(), v
+
+    def fresh(self, src):
+        return src in self.frames and mono() - self.frames[src][0] < 150000
+
+    def healthy(self):
+        f = self.state
+        return (f and f.session_id and f.commissioned and mono() - self.status_at < 150000
+                and self.recent(f.sample_us, 200000))
+
+    def stop(self):
+        session = self.state.session_id if self.state else 0
+        if not self.revoking:
+            self.revoke_at = utc()
+            self.revoke_session = session
+            self.revoke_token = self.state.idle_token if self.state else 0
+        self.permits.publish(Permit(enable=False, session_id=session, issued_us=utc()))
+        self.revoking = True
+        self.source = None
+        self.pending = self.epoch = self.sent = 0
+        self.frames.clear()
+
+    def enable(self, req, res):
+        if not req.data:
+            self.stop()
+            res.success, res.message = True, 'revoke sent, check disabled in /fishbot/status'
+            return res
+        f = self.state
+        src = next((s for s in ('teleop', 'nav') if self.fresh(s)), None)
+        if (self.revoking or self.source or not self.healthy() or not f.disabled or f.state != IDLE
+                or not f.idle_token or not src or self.frames[src][2] != ZERO
+                or (src == 'nav' and not self.nav_ok())):
+            res.success, res.message = False, 'requires commissioned idle, fresh zero and source health'
+            return res
+        self.source = src
+        self.pending = mono()
+        self.request = max(self.request + 1, f.request_id + 1, utc())
+        self.permits.publish(Permit(enable=True, session_id=f.session_id, idle_token=f.idle_token,
+                                    request_id=self.request, issued_us=self.frames[src][1]))
+        res.success, res.message = True, 'requested ' + src + ', wait for matching ARMED status'
+        return res
+
+    def tick(self):
+        if self.revoking:
+            self.stop()
+            return
+        if not self.source:
+            return
+        if not self.healthy() or (self.source == 'nav' and not self.nav_ok()):
+            self.stop()
+            return
+        if not self.epoch:
+            if mono() - self.pending >= 250000:
+                self.stop()
+            return
+        if not self.fresh(self.source):
+            if mono() - self.pending >= 150000:
+                self.stop()
+            return
+        arrival, created, v = self.frames[self.source]
+        if arrival <= self.sent or arrival <= self.pending:
+            return
+        self.seq += 1
+        self.sent = arrival
+        self.drives.publish(DriveCommand(session_id=self.state.session_id, arm_epoch=self.epoch,
+                                        seq=self.seq, issued_us=created, ttl_ms=250,
+                                        vx=v[0], vy=v[1], wz=v[2]))
+
+    def feedback(self, f):
+        old = self.state
+        if old and old.session_id != f.session_id and f.sample_us <= old.sample_us:
+            return
+        if old and f.session_id == old.session_id and not 0 < (f.cycle - old.cycle) % 2**32 < 2**31:
+            return
+        if not self.recent(f.sample_us, 200000):
+            if self.source:
+                self.stop()
+            return
+        # A recovery before the next timer tick cannot mask a stale sample.
+        if self.source and (not self.healthy() or
+                            (self.source == 'nav' and not self.nav_ok())):
+            self.stop()
+        if old and f.session_id != old.session_id:
+            if self.source:
+                self.stop()
+            self.frames.clear()
+            self.last_imu = self.last_range = self.last_odom = 0
+        self.state, self.status_at = f, mono()
+        if self.revoking and f.disabled and not f.arm_epoch and f.sample_us > self.revoke_at:
+            new_idle = f.state == IDLE and (f.session_id != self.revoke_session or
+                                            f.idle_token != self.revoke_token)
+            if f.state in (4, 5) or new_idle:
+                self.revoking = False
+                self.frames.clear()
+        if self.source:
+            if (not self.healthy() or f.state not in (IDLE, ARMED, RUN)
+                    or (self.source == 'nav' and not self.nav_ok())):
+                self.stop()
+            elif self.epoch:
+                if f.arm_epoch != self.epoch or f.state == IDLE or f.request_id != self.request:
+                    self.stop()
+            elif mono() - self.pending >= 250000:
+                self.stop()
+            elif f.state == ARMED and f.request_id == self.request and f.arm_epoch:
+                self.epoch, self.pending, self.seq = f.arm_epoch, mono(), 0
+                self.frames.clear()
+            elif f.state != IDLE:
+                self.stop()
+        if self.valid_odom(f) and f.sample_us >= self.last_odom + 50000:
+            self.publish_odom(f)
+            self.last_odom = f.sample_us
+        if (not f.imu_status and f.imu_seq != self.last_imu and self.recent(f.imu_us, 100000)
+                and all(map(isfinite, (*f.acceleration, *f.angular)))):
+            imu = Imu()
+            imu.header.stamp, imu.header.frame_id = stamp(f.imu_us), 'imu_link'
+            imu.orientation_covariance[0] = -1.
+            imu.linear_acceleration.x, imu.linear_acceleration.y, imu.linear_acceleration.z = map(float, f.acceleration)
+            imu.angular_velocity.x, imu.angular_velocity.y, imu.angular_velocity.z = map(float, f.angular)
+            self.imu.publish(imu)
+            self.last_imu = f.imu_seq
+        if (not f.sonar_status and f.sonar_seq != self.last_range and
+                self.recent(f.sonar_us, 250000) and .02 <= f.range_m <= 4.):
+            sonar = Range()
+            sonar.header.stamp, sonar.header.frame_id = stamp(f.sonar_us), 'sonar_link'
+            sonar.radiation_type, sonar.field_of_view = Range.ULTRASOUND, .26
+            sonar.min_range, sonar.max_range, sonar.range = .02, 4., f.range_m
+            self.sonar.publish(sonar)
+            self.last_range = f.sonar_seq
+
+    def publish_odom(self, f):
+        if not all(map(isfinite, (*f.pose, *f.twist))):
+            if self.source:
+                self.stop()
+            return
+        odom, tf = Odometry(), TransformStamped()
+        odom.header.stamp, odom.header.frame_id, odom.child_frame_id = stamp(f.sample_us), 'odom', 'base_link'
+        x, y, yaw = map(float, f.pose)
+        odom.pose.pose.position.x, odom.pose.pose.position.y = x, y
+        q = odom.pose.pose.orientation
+        q.z, q.w = sin(yaw / 2), cos(yaw / 2)
+        t = odom.twist.twist
+        t.linear.x, t.linear.y, t.angular.z = map(float, f.twist)
+        tf.header, tf.child_frame_id = odom.header, odom.child_frame_id
+        tf.transform.translation.x, tf.transform.translation.y = x, y
+        tf.transform.rotation = q
+        self.odom.publish(odom)
+        self.tf.sendTransform(tf)
+
+
+def main():
+    rclpy.init()
+    node = Bridge()
+    try:
+        rclpy.spin(node)
+    except (KeyboardInterrupt, ExternalShutdownException):
+        pass
+    finally:
+        if rclpy.ok():
+            node.stop()
+            rclpy.shutdown()
+        node.destroy_node()
+
+
+if __name__ == '__main__':
+    main()

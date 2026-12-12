@@ -1,0 +1,213 @@
+{
+  "board": "FishBot 四驱 V2",
+  "silkscreen_reference": "fishbot-motion-control-4driver v2.0.0",
+  "sources": {
+    "fishbot": "fishros/fishbot_motion_control_microros_four_driver_v2@f877bf6dee9ce0c9080225bd5da9ee6e5708e874",
+    "motor": "fishros/Esp32McpwmMotor@145c06da90599769419abd46d858f17b4f018929",
+    "encoder": "fishros/Esp32PcntEncoder@7cce8d01fa2d343878f3e70c71d95cb51a387316",
+    "can": "fishros/example_four_driver_v2@2a8aa1c1b0ae0dccaff965db8309d0fa68fbd36e"
+  },
+  "target": {
+    "soc": "ESP32-S3",
+    "revision": "0.2",
+    "cpu_mhz": 240,
+    "flash_bytes": 4194304,
+    "existing_app": {
+      "label": "app0",
+      "offset": 65536,
+      "capacity": 2097152
+    },
+    "console": {
+      "uart": 0,
+      "tx": 43,
+      "rx": 44,
+      "bridge": "CH340",
+      "baud": 115200
+    }
+  },
+  "board_orientation": {
+    "top_left_to_right": [
+      "BAT",
+      "M4",
+      "M3",
+      "M2",
+      "M1"
+    ],
+    "usb": "left",
+    "antenna": "right",
+    "socket_left_to_right": [
+      "OUT1-",
+      "GND",
+      "E1",
+      "E2",
+      "3V3",
+      "OUT1+"
+    ]
+  },
+  "motors": [
+    {
+      "port": "M1",
+      "official_zero_based_index": 0,
+      "physical_driver_inputs": [
+        4,
+        5
+      ],
+      "socket_E1_E2_gpio": [
+        6,
+        7
+      ],
+      "official_motor_args": [
+        5,
+        4
+      ],
+      "official_encoder_args": [
+        6,
+        7
+      ],
+      "official_positive_pwm": 5,
+      "motor_sign": -1,
+      "encoder_sign": 1,
+      "observed_hand_delta": 729,
+      "verified_wheel_position": null
+    },
+    {
+      "port": "M2",
+      "official_zero_based_index": 1,
+      "physical_driver_inputs": [
+        15,
+        16
+      ],
+      "socket_E1_E2_gpio": [
+        17,
+        18
+      ],
+      "official_motor_args": [
+        15,
+        16
+      ],
+      "official_encoder_args": [
+        18,
+        17
+      ],
+      "official_positive_pwm": 15,
+      "motor_sign": 1,
+      "encoder_sign": -1,
+      "observed_hand_delta": -823,
+      "verified_wheel_position": null
+    },
+    {
+      "port": "M3",
+      "official_zero_based_index": 2,
+      "physical_driver_inputs": [
+        8,
+        3
+      ],
+      "socket_E1_E2_gpio": [
+        20,
+        19
+      ],
+      "official_motor_args": [
+        3,
+        8
+      ],
+      "official_encoder_args": [
+        20,
+        19
+      ],
+      "official_positive_pwm": 3,
+      "motor_sign": -1,
+      "encoder_sign": 1,
+      "observed_hand_delta": 1487,
+      "verified_wheel_position": null
+    },
+    {
+      "port": "M4",
+      "official_zero_based_index": 3,
+      "physical_driver_inputs": [
+        46,
+        9
+      ],
+      "socket_E1_E2_gpio": [
+        10,
+        11
+      ],
+      "official_motor_args": [
+        46,
+        9
+      ],
+      "official_encoder_args": [
+        11,
+        10
+      ],
+      "official_positive_pwm": 46,
+      "motor_sign": 1,
+      "encoder_sign": -1,
+      "observed_hand_delta": -1269,
+      "verified_wheel_position": null
+    }
+  ],
+  "i2c": {
+    "sda": 12,
+    "scl": 13,
+    "oled": {
+      "address_7bit": 60,
+      "width": 128,
+      "height": 64,
+      "compatible_driver": "SSD1306",
+      "observed": true
+    },
+    "imu": {
+      "address_7bit": 106,
+      "detected_branch": "LSM6DS3TR-C",
+      "measured_axes_calibrated": false
+    },
+    "frequency_hz": 100000
+  },
+  "voltage": {
+    "adc": 14,
+    "official_scale": 5.02,
+    "calibrated_against_meter": false
+  },
+  "sonar": {
+    "trigger": 21,
+    "echo": 47,
+    "alternate_use": "camera",
+    "distance_verified": false
+  },
+  "boot_button": {
+    "gpio": 0,
+    "active_low": true
+  },
+  "status_led": 48,
+  "can_example": {
+    "tx": 1,
+    "rx": 2,
+    "tested": false
+  },
+  "expansion": {
+    "io": [
+      48,
+      45,
+      35,
+      36,
+      37,
+      38,
+      39,
+      40,
+      41,
+      42
+    ],
+    "rails": [
+      "5V",
+      "GND"
+    ],
+    "reserved_for_led": [
+      48
+    ],
+    "strap_pins": [
+      45
+    ],
+    "validated_free": false
+  },
+  "commissioned": false
+}

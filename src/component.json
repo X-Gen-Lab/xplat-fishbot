@@ -1,0 +1,57 @@
+{
+  "schema": 2,
+  "kind": "component",
+  "id": "fishbot.app",
+  "version": "0.1.0",
+  "sources": [
+    "main.c",
+    "app/app.c",
+    "app/control_loop.c",
+    "app/mailbox.c",
+    "app/mapping.c"
+  ],
+  "headers": [
+    "app/app.h",
+    "app/control_loop.h",
+    "app/mailbox.h",
+    "app/mapping.h",
+    "app/profile.h"
+  ],
+  "include_dirs": [
+    "app"
+  ],
+  "dependencies": [
+    "chassis.control",
+    "chassis.sensing",
+    "fishbot.panel",
+    "contract.core"
+  ],
+  "requires": {
+    "fishbot.hardware": 1
+  },
+  "provides": {},
+  "uses": [
+    "threads"
+  ],
+  "device_requires": {
+    "inertial": {
+      "contract": "device.idf-i2c@1",
+      "params": {
+        "frequency_hz": 100000
+      }
+    },
+    "status": {
+      "contract": "device.idf-gpio@1",
+      "params": {
+        "output": true
+      }
+    }
+  },
+  "esp_idf": {
+    "requires": [
+      "esp_timer",
+      "freertos",
+      "esp_system"
+    ]
+  }
+}

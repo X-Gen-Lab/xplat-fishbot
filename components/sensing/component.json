@@ -1,0 +1,19 @@
+{
+  "schema": 2,
+  "kind": "component",
+  "id": "chassis.sensing",
+  "version": "0.1.0",
+  "sources": [
+    "sensing.c"
+  ],
+  "headers": [
+    "include/fishbot/sensing.h"
+  ],
+  "dependencies": [],
+  "provides": {},
+  "requires": {},
+  "uses": [],
+  "include_dirs": [
+    "include"
+  ]
+}
