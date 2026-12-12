@@ -79,6 +79,26 @@ def result(future, timeout=3., idle=False):
     return future.result()
 
 
+def wait_for_navigation():
+    # Lifecycle requests can queue behind all seven startup transitions.
+    # Keep one request in flight within the graph's single startup budget.
+    pending = None
+    next_query = 0.
+
+    def ready():
+        nonlocal pending, next_query
+        if pending is not None and pending.done():
+            if pending.result().success and nav.server_is_ready():
+                return True
+            pending = None
+            next_query = time.monotonic() + .1
+        if pending is None and time.monotonic() >= next_query:
+            pending = active.call_async(Trigger.Request())
+        return False
+
+    pump(ready, 25.)
+
+
 try:
     pump(lambda: state and diag and odom and scan and joints and grid
          and {'base_link', 'odom', 'laser', 'wheel_fl', 'imu_link', 'sonar_link'} <= edges.keys()
@@ -90,7 +110,7 @@ try:
     assert all(edges[k] == {'base_link'} for k in ('laser', 'imu_link', 'sonar_link', 'wheel_fl'))
     assert len(scan[-1].ranges) == 360 and grid[-1].info.width > 80
     assert 0 in grid[-1].data and max(grid[-1].data) > 0
-    pump(lambda: nav.server_is_ready() and result(active.call_async(Trigger.Request())).success, 25.)
+    wait_for_navigation()
     print('PASS installed physical-topic isolation, diagnostics, wheel TF, SLAM map and Nav2 active',
           flush=True)
 
