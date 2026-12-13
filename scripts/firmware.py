@@ -1,6 +1,7 @@
 """Offline ESP32-S3 assemblies. The two development targets use disposable Ninja trees."""
 import argparse
 from hashlib import sha256
+import importlib.metadata as metadata
 import json
 import os
 from pathlib import Path
@@ -55,6 +56,24 @@ def source():
             "clean": not output("git", "status", "--porcelain", "--untracked-files=normal")}
 
 
+def driver_python():
+    """Record the actual host interpreter and loaded validation stack."""
+    import jsonschema
+    from profile import Draft7Validator
+    Draft7Validator.check_schema(json_file(ROOT / "config/product.schema.json"))
+    exe = Path(sys.executable)
+    packages = sorted((d.metadata["Name"], d.version) for d in metadata.distributions()
+                      if d.metadata["Name"])
+    modules = {name: digest(Path(module.__file__)) for name, module in list(sys.modules.items())
+               if getattr(module, "__file__", None)
+               and Path(module.__file__).is_file()
+               and any(p in Path(module.__file__).parts for p in ("dist-packages", "site-packages"))}
+    return {"path": str(exe), "sha256": digest(exe), "version": sys.version,
+            "jsonschema": {"version": metadata.version("jsonschema"),
+                           "file": str(Path(jsonschema.__file__).resolve())},
+            "packages": packages, "modules_sha256": identity(modules)}
+
+
 def inputs(mode, platform, py):
     sdk = Path(os.environ["IDF_PATH"]).resolve()
     config = json_file(ROOT / BOARD / "target.json")["config"]
@@ -67,6 +86,7 @@ def inputs(mode, platform, py):
             "ESP-IDF submodules incomplete or inconsistent")
     tools = {}
     for name in ("xtensa-esp32s3-elf-gcc", "xtensa-esp32s3-elf-g++", "xtensa-esp-elf-ld",
+                 "xtensa-esp32s3-elf-objdump",
                  "/usr/bin/cmake", "/usr/bin/ninja", "git", str(py)):
         exe = Path(shutil.which(name) or name)
         tools[name] = {"path": str(exe), "sha256": digest(exe),
@@ -81,14 +101,16 @@ def inputs(mode, platform, py):
                     "import importlib.metadata as m,json;print(json.dumps(sorted("
                     "(d.metadata['Name'],d.version) for d in m.distributions())))")
     state = {"sdk": config, "sdk_path": str(sdk), "submodules": sdk_modules.splitlines(),
-             "tools": tools, "python": json.loads(python),
+             "tools": tools, "python": json.loads(python), "driver_python": driver_python(),
              "xplat": output("git", "-C", platform, "rev-parse", "HEAD"),
              "products": {p: digest(ROOT / p) for p in (
                  "config/product.json", "config/product.schema.json",
                  "dependencies/idf-python.lock", "dependencies/xplat.lock.json")},
              "version": json_file(ROOT / "src/component.json")["version"],
              "scripts": {name: digest(ROOT / "scripts" / name) for name in
-                         ("build.sh", "firmware.py", "prepare.py", "restore.py", "image_check.py")},
+                         ("build.sh", "firmware.py", "prepare.py", "restore.py", "image_check.py",
+                          "brownout.py", "profile.py", "layout.py", "check_reference.py",
+                          "flash.py", "qemu.sh")},
              "mode": mode}
     if mode == "microros":
         state["repos"] = digest(ROOT / "dependencies/repos.lock.json")

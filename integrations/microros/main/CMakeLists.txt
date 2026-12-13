@@ -15,6 +15,12 @@ idf_component_register(
     PRIV_INCLUDE_DIRS "." ${FISHBOT_APP_INCLUDES}
     PRIV_REQUIRES ${FISHBOT_APP_REQUIRES}
 )
+# Pull in the SDK reset_reason object even when panic.c's weak stubs
+# satisfied the earlier references. Both exported modes use this link.
+target_link_options(
+    ${COMPONENT_LIB}
+    INTERFACE "LINKER:--undefined=esp_reset_reason"
+)
 if(FISHBOT_ROS)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE FISHBOT_ROS=1)
 endif()

@@ -1,16 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 # Accept an IDF build directory or an XPlat current directory. Never opens serial ports.
-cd "$1"
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-if [ -f flash_args ]; then
-  args=(@flash_args)
-else
-  test -f app.bin
-  args=(0x0 bootloader.bin 0x8000 partition-table.bin 0x10000 app.bin)
-fi
-"${IDF_PYTHON_ENV_PATH:?}/bin/python" -m esptool --chip esp32s3 merge_bin -o "$work/flash.bin" --fill-flash-size 4MB "${args[@]}"
+python3 -B "$(dirname "$0")/flash.py" "$1" "$work/flash.bin"
 rc=0
 qemu-system-xtensa --version
 # Advance by guest instructions and idle time, independently of host sleeps.

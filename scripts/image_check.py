@@ -6,6 +6,8 @@ from pathlib import Path
 import re
 import sys
 
+from brownout import verify_path
+from flash import flash_record
 from layout import ROOT, json_file, require
 
 
@@ -96,6 +98,8 @@ def verify(mode, base=None, locked=None):
     result = dict(mode=mode, inputs=sorted(actual), bytes=size, hashes=hashes,
                   config_sha256=sha((out if locked else base) / "sdkconfig"),
                   plan_sha256=sha(out / "composition.json" if locked else base / "resolved.json"))
+    result["brownout"] = verify_path(out / paths[1], text, (out if locked else base) / "sdkconfig")
+    result["flash"] = flash_record(out, locked, plan["packages"]["fishbot.app"]["version"])
     if ros:
         result["microros_sha256"] = sha(base / "components/micro_ros_espidf_component/libmicroros.a")
     print(json.dumps(result, sort_keys=True))
