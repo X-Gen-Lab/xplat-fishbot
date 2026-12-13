@@ -37,6 +37,7 @@ static const fb_mobile_options_t* s_options;
 static client_t s_clients[FB_CLIENTS];
 static lease_t s_lease;
 static uint64_t s_now, s_withdrawn;
+static uint64_t s_last_session, s_last_token, s_old_session, s_old_token;
 static uint32_t s_version;
 static bool s_pending, s_withdrawing;
 static const char* const s_states[] = {"BOOT", "IDLE", "ARMED",
@@ -53,7 +54,11 @@ static bool withdraw(void) {
     bool ok =
         submit(&(fb_mailbox_t){.session = s_lease.session, .revoke = true});
     s_lease = (lease_t){0};
-    s_withdrawn = s_now;
+    /* A close callback has no timestamp. Bound the cutover at the first
+       subsequent observation, never at a previous service turn. */
+    s_withdrawn = UINT64_MAX;
+    s_old_session = s_last_session;
+    s_old_token = s_last_token;
     s_withdrawing = true;
     return ok && cancel;
 }
@@ -65,7 +70,7 @@ void fb_mobile_init(const fb_mobile_options_t* options) {
     s_options = options;
     s_version = options->config_version;
     s_pending = s_withdrawing = false;
-    s_now = s_withdrawn = 0;
+    s_now = s_withdrawn = s_last_session = s_last_token = 0;
 }
 
 void fb_mobile_close(unsigned slot) {
@@ -98,7 +103,15 @@ static bool observe(uint64_t now, fb_control_snapshot_t* s, fb_readings_t* r) {
         memset(r, 0, sizeof *r);
     } else {
         s_now = now;
-        if (s->sample_us > s_withdrawn && s->disabled && !s->arm_epoch)
+        s_last_session = s->session;
+        s_last_token = s->idle_token;
+        if (s_withdrawn == UINT64_MAX)
+            s_withdrawn = now;
+        bool renewed = s->session != s_old_session ||
+                       s->idle_token != s_old_token || !s_old_session;
+        if (s->sample_us > s_withdrawn && s->disabled && !s->arm_epoch &&
+            (s->state == FB_STOP || s->state == FB_FAULT ||
+             (s->state == FB_IDLE && renewed)))
             s_withdrawing = false;
     }
     lease_t* l = &s_lease;
@@ -120,7 +133,9 @@ static bool observe(uint64_t now, fb_control_snapshot_t* s, fb_readings_t* r) {
         } else if (s->state != FB_IDLE) {
             lost = true;
         }
-    } else if (s->state == FB_ARMED || s->state == FB_RUN) {
+    } else if (s->state == FB_ARMED || s->state == FB_RUN ||
+               (s_options->submit &&
+                (s->session != l->session || s->state != FB_IDLE))) {
         lost = true;
     }
     if (lost)
@@ -130,8 +145,9 @@ static bool observe(uint64_t now, fb_control_snapshot_t* s, fb_readings_t* r) {
 
 /** \brief           An old disabled sample cannot confirm a later stop. */
 static bool idle(const fb_control_snapshot_t* c) {
-    return c->state == FB_IDLE && c->disabled && c->stationary && !c->faults &&
-           !c->arm_epoch && c->sample_us > s_withdrawn &&
+    return !s_withdrawing && c->state == FB_IDLE && c->disabled &&
+           c->stationary && !c->faults && !c->arm_epoch &&
+           c->sample_us > s_withdrawn &&
            !(s_options->navigating && s_options->navigating());
 }
 
