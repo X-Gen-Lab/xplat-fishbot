@@ -82,8 +82,48 @@ static void reversal(void) {
     }
 }
 
+/** \brief           Exact decimal limits and independent wheel-zero vectors. */
+static void boundaries(void) {
+    fb_limits_t limits = {1, 1, .1615, 1, 1.009375};
+    fb_planner_t p;
+    assert(fb_plan_init(&p, &limits) && p.width == 32);
+    limits.accel_mps2 += 1e-12;
+    assert(!fb_plan_init(&p, &limits));
+    limits = (fb_limits_t){1, 1, 1, .2187, 2.187};
+    assert(fb_plan_init(&p, &limits) && p.width == 20);
+    limits = (fb_limits_t){1, 1, 100, 100, 20000};
+    fb_geometry_t g = {.track_m = .36, .wheelbase_m = .216, .max_mps = .5};
+    double w[4];
+    for (int track = 1; track <= 6; ++track) {
+        g.track_m = track * .12;
+        for (int sign = -1; sign <= 1; sign += 2) {
+            for (int side = -1; side <= 1; side += 2) {
+                assert(fb_plan_init(&p, &limits));
+                fb_planar_t v = {(float)(sign * track * .015), 0,
+                                 side * sign * .25};
+                assert(fb_plan_step(&p, &g, &limits, v, w));
+                int zero = side == 1 ? 0 : 1;
+                assert(w[zero] == 0 && w[zero + 2] == 0);
+                assert(fabs(w[1 - zero] - sign * track * .03) <=
+                       track * .015 * 0x1p-24);
+                v.x += sign * 0x1p-26;
+                assert(fb_plan_step(&p, &g, &limits, v, w) &&
+                       w[zero] * sign > 0);
+            }
+        }
+    }
+    g.track_m = .36;
+    g.type = FB_MECANUM_X;
+    fb_planar_t mixed = {.05f, .014f, .125f};
+    assert(fb_plan_step(&p, &g, &limits, mixed, w) && !w[0]);
+    assert(fb_plan_step(&p, &g, &limits, (fb_planar_t){0x1p-50, 0, 0}, w));
+    assert(w[0] == 0x1p-50);
+    puts("PASS decimal widths, signed pivots and isolated tiny velocity");
+}
+
 /** \brief           Verify both physical wheel layouts. */
 int main(void) {
+    boundaries();
     reversal();
     properties(FB_DIFFERENTIAL);
     properties(FB_MECANUM_X);

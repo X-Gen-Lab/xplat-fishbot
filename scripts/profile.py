@@ -36,7 +36,14 @@ def render(doc, pins):
     require(control["max_feedback_mps"] > control["wheel_mps"] and
             sim["deadband"] < control["max_duty"], "invalid control envelope")
     rate = min(control["accel_mps2"], control["decel_mps2"])
-    n = math.ceil(2 * rate / (control["jerk_mps3"] * doc["period_us"] * 1e-6))
+    j = control["jerk_mps3"]
+    ai, ji = round(rate * 1e12), round(j * 1e12)
+    if ai / 1e12 != rate or ji / 1e12 != j:
+        # Same exact binary64 product comparison as the C fallback.
+        an, ad = rate.as_integer_ratio()
+        jn, jd = j.as_integer_ratio()
+        ai, ji = an * jd, jn * ad
+    n = (ai * (2000000 // doc["period_us"]) + ji - 1) // ji
     require(1 <= n <= 32, "jerk bound requires too much history")
 
     def vector(items):

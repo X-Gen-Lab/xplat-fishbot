@@ -39,4 +39,16 @@ with tempfile.TemporaryDirectory() as work:
             continue
         raise AssertionError(data)
 render(original, pins)
+for a, j, n in ((.1615, 1.009375, 32), (.2187, 2.187, 20), (.56, 8, 14)):
+    doc = deepcopy(original)
+    doc["control"].update(accel_mps2=a, decel_mps2=1, jerk_mps3=j)
+    render(doc, pins)
+    if n == 32:
+        doc["control"]["accel_mps2"] += 1e-12
+        try:
+            render(doc, pins)
+        except ValueError as error:
+            assert "history" in str(error)
+        else:
+            raise AssertionError("oversized history")
 print("PASS static configuration, invalid modes, numeric boundaries and recovery")

@@ -8,6 +8,7 @@
  */
 
 #include "fishbot/motion.h"
+#include <float.h>
 #include <math.h>
 
 /** \brief           Reject non-finite planar values. */
@@ -89,13 +90,40 @@ bool fb_plan_init(fb_planner_t* p, const fb_limits_t* l) {
           l->decel_mps2 > 0 && l->decel_mps2 <= 100 && l->jerk_mps3 > 0 &&
           l->jerk_mps3 <= 20000))
         return false;
-    const double interval = FB_PERIOD_US * 1e-6;
-    double width = ceil(2 * fmin(l->accel_mps2, l->decel_mps2) /
-                        (l->jerk_mps3 * interval));
-    if (!(width >= 1 && width <= FB_SMOOTH_MAX))
+    /* Compare 200*a <= N*J. Preserve exact decimal boundaries on the
+     * profile's 10^-12 SI grid when both values round trip, otherwise
+     * compare the binary64 products including their rounding residuals. */
+    const double a = fmin(l->accel_mps2, l->decel_mps2);
+    const double j = l->jerk_mps3;
+    const double ai = round(a * 1e12), ji = round(j * 1e12);
+    bool grid = ai / 1e12 == a && ji / 1e12 == j;
+    const unsigned factor = 2000000 / FB_PERIOD_US;
+    unsigned width = 1;
+    for (; width <= FB_SMOOTH_MAX; ++width) {
+        if (grid) {
+            if ((uint64_t)ai * factor <= (uint64_t)ji * width)
+                break;
+        } else {
+            double left = a * factor, right = j * width;
+            if (left < right || (left == right && fma(a, factor, -left) <=
+                                                      fma(j, width, -right)))
+                break;
+        }
+    }
+    if (width > FB_SMOOTH_MAX)
         return false;
-    p->width = (unsigned)width;
+    p->width = width;
     return true;
+}
+
+/** \brief           Half of the command word's quantization interval. */
+static double uncertainty(double x) {
+    if (!x || fabs(x) > FLT_MAX || (double)(float)x != x)
+        return 0;
+    int exponent;
+    frexp(x, &exponent);
+    return ldexp(1., (exponent < FLT_MIN_EXP ? FLT_MIN_EXP : exponent) -
+                         FLT_MANT_DIG - 1);
 }
 
 bool fb_plan_step(fb_planner_t* p, const fb_geometry_t* g, const fb_limits_t* l,
@@ -111,6 +139,25 @@ bool fb_plan_step(fb_planner_t* p, const fb_geometry_t* g, const fb_limits_t* l,
     fb_planar_t v = {cmd.x / scale, cmd.y / scale, cmd.yaw / scale};
     if (!isfinite(scale) || !fb_motion_targets(g, v, 0, 0, 1, goal))
         return false;
+
+    /* Bound cancellation in m/s before wheel saturation. Account for
+     * quantization only for an entire binary32 velocity tuple. A lone
+     * tiny command cannot cancel another term. */
+    double k = lever(g);
+    double total = fabs(v.x) + fabs(v.y) + fabs(k * v.yaw);
+    double bound = 4 * DBL_EPSILON * total;
+    if (fabs(cmd.x) <= FLT_MAX && fabs(cmd.y) <= FLT_MAX &&
+        fabs(cmd.yaw) <= FLT_MAX && (double)(float)cmd.x == cmd.x &&
+        (double)(float)cmd.y == cmd.y && (double)(float)cmd.yaw == cmd.yaw)
+        bound += (uncertainty(cmd.x) + uncertainty(cmd.y) +
+                  k * uncertainty(cmd.yaw)) /
+                 scale;
+    double peak = fmax(fabs(v.x - v.y) + fabs(k * v.yaw),
+                       fabs(v.x + v.y) + fabs(k * v.yaw));
+    bound *= g->max_mps / fmax(peak, g->max_mps);
+    for (unsigned i = 0; i < 4; ++i)
+        if (fabs(goal[i]) < peak && fabs(goal[i]) <= bound)
+            goal[i] = 0;
 
     /* One fraction for the entire segment preserves kinematic consistency. */
     double fraction = 1;
