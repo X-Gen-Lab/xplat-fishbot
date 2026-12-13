@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-enum { FB_MAX_TTL_US = 250000 };
+enum { FB_MAX_TTL_US = 250000, FB_DUTY_TICKS = 499 };
 typedef enum {
     FB_BOOT,
     FB_IDLE,
@@ -47,6 +47,7 @@ typedef struct {
     unsigned
         channel_mask; /* 1 for the isolated M1 fixture or 15 for the chassis */
     bool commissioned;
+    double deadband; /* zero unless supported by actuator evidence */
 } fb_calibration_t;
 
 typedef struct {
@@ -94,6 +95,11 @@ typedef struct {
         stop_since, idle_since, quiet_since;
     uint32_t counts[4], cycle, worst_us, faults, stall_us[4];
     bool baseline, disabled, odom_valid;
+    bool off_failed, timing_failed, overrun; /* sticky within one release */
+    uint32_t off_failures, timing_faults;
+    unsigned fault_write_mask;
+    uint64_t quiet_from[4], applied_at[4];
+    double stall_distance[4];
     int direction[4];
     uint32_t quiet_us[4], reversing_us[4];
     unsigned failed_wheel, write_mask;

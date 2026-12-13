@@ -20,7 +20,8 @@ typedef struct {
     fb_feedback_t f;
     unsigned fail_at, writes, revoke_at, off_count;
     uint64_t time, cost;
-    bool refuse_off;
+    bool refuse_off, first_off_fail;
+    uint64_t off_cost;
     unsigned calls, rewind;
 } fb_rig_t;
 
@@ -62,8 +63,11 @@ static bool write_wheel(void* v, unsigned i, double duty) {
 /** \brief           Record the shutdown request and optional failure. */
 static bool off(void* v) {
     fb_rig_t* r = v;
-    r->off_count++;
-    return !r->refuse_off;
+    ++r->off_count;
+    r->time += r->off_cost;
+    bool fail = r->first_off_fail;
+    r->first_off_fail = false;
+    return !r->refuse_off && !fail;
 }
 
 /** \brief           Run one cycle and verify inactive PI state. */
@@ -496,8 +500,83 @@ static void sensors(void) {
          "age");
 }
 
+/** \brief           Preserve shutdown history even after a successful retry. */
+static void shutdown_history(void) {
+    fb_rig_t r;
+    arm(&r);
+    r.fail_at = r.revoke_at = 3;
+    r.first_off_fail = true;
+    r.off_cost = 10000;
+    send(&r, .1);
+    step(&r);
+    assert(r.c.reason == FB_WRITE_FAILED && r.c.failed_wheel == 3);
+    assert(r.c.disabled && r.c.off_failed && r.c.off_failures == 1);
+    assert(r.c.fault_write_mask == 3 && !r.c.arm_epoch);
+    assert(r.c.timing_failed && r.c.timing_faults == 1 && !r.c.odom_valid);
+    r.off_cost = 0;
+    r.refuse_off = true;
+    wait_steps(&r, 2);
+    assert(r.c.off_failed && !r.c.disabled && r.c.off_failures == 3);
+    r.refuse_off = false;
+    step(&r);
+    assert(!r.c.off_failed && r.c.disabled && r.c.off_failures == 3);
+    assert(!r.c.write_mask && r.c.fault_write_mask == 3 && r.c.faults == 1);
+    r.c.off_failures = UINT32_MAX;
+    r.refuse_off = true;
+    step(&r);
+    assert(r.c.off_failures == UINT32_MAX && r.c.reason == FB_WRITE_FAILED);
+    arm(&r);
+    r.f.missed = r.refuse_off = true;
+    step(&r);
+    assert(r.c.reason == FB_TIMING && r.c.off_failures == 1 && !r.c.disabled);
+    puts("PASS first cause, secondary off, late retry and saturated history");
+}
+
+/** \brief           Count only samples after zero, including 5/15 ms gaps. */
+static void quiet_feedback(void) {
+    for (int sign = -1; sign <= 1; sign += 2) {
+        fb_rig_t r;
+        arm(&r);
+        send(&r, sign * .1);
+        step(&r);
+        r.cost = 2300;
+        send(&r, -sign * .1);
+        step(&r);
+        uint64_t zero = r.time;
+        r.cost = 1;
+        for (int j = 0; j < 5; ++j) {
+            if (j == 1) {
+                r.f.start += 5000;
+                r.f.end += 5000;
+            }
+            if (j == 2) {
+                r.f.start -= 5000;
+                r.f.end -= 5000;
+            }
+            step(&r);
+            assert(!r.c.duty[3]);
+        }
+        step(&r);
+        assert(r.time - zero >= 50000 && r.c.quiet_us[3] == 50000);
+        assert(r.c.state == FB_RUN && r.c.duty[3] * sign < 0);
+        send(&r, sign * .1);
+        step(&r);
+        send(&r, -sign * .1);
+        step(&r);
+        assert(r.c.duty[3] * sign < 0);
+        send(&r, sign * .1);
+        step(&r);
+        r.f.valid = 7;
+        step(&r);
+        assert(r.c.reason == FB_BAD_SAMPLE && !r.c.arm_epoch);
+    }
+    puts("PASS reversal after full quiet interval, jitter and feedback loss");
+}
+
 /** \brief           Exercise command age, output gates and feedback limits. */
 int main(void) {
+    shutdown_history();
+    quiet_feedback();
     wrap();
     windows();
     permission();

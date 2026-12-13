@@ -140,6 +140,11 @@ static bool publish(rcl_publisher_t* pub) {
     s_msg.last_seq = c.last_seq;
     s_msg.sample_us = (c.odom_valid ? c.previous : c.sample_us) + s_offset;
     s_msg.write_mask = c.write_mask;
+    s_msg.fault_write_mask = c.fault_write_mask;
+    s_msg.off_failed = c.off_failed;
+    s_msg.off_failures = c.off_failures;
+    s_msg.timing_failed = c.timing_failed;
+    s_msg.timing_faults = c.timing_faults;
     s_msg.failed_wheel = c.failed_wheel;
     memcpy(s_msg.counts, c.counts, sizeof c.counts);
     s_msg.cycle = c.cycle;

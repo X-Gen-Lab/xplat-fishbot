@@ -79,5 +79,27 @@ with graph('mode:=simulation', 'mecanum:=true'):
     until(lambda: state[-1].disabled and not state[-1].arm_epoch, 1.)
     assert all(f.faults == 0 for f in state)
     print('PASS standard cmd_vel, X-roller strafe, fused gyro, virtual range, wheels and source expiry')
+until(lambda: not velocity.get_subscription_count(), 5.)
+state.clear()
+with graph('mode:=simulation'):
+    until(lambda: state and state[-1].state == 1 and 40 < state[-1].cycle % 200 < 150
+          and enable.service_is_ready() and velocity.get_subscription_count(), 10., zero)
+    ready = time.monotonic() + .09
+    until(lambda: time.monotonic() >= ready, 1., zero)
+    request = enable.call_async(SetBool.Request(data=True))
+    until(request.done, 2., zero)
+    assert request.result().success
+    until(lambda: state[-1].state in (2, 3), 1., zero)
+    for v in (.045, -.045):
+        cmd = Twist()
+        cmd.linear.x, cmd.angular.z = v, (.25 if v > 0 else -.25)
+        first = state[-1].cycle
+        until(lambda: state[-1].cycle - first > 125, 2., cmd)
+        assert state[-1].state == 3 and state[-1].wheel[1] * v > 0
+        assert all(not f.faults and not f.counts[0] and not f.counts[2] for f in state)
+    revoke = enable.call_async(SetBool.Request(data=False))
+    until(lambda: revoke.done() and state[-1].disabled and not state[-1].arm_epoch, 2.)
+    assert revoke.result().success
+    print('PASS DDS signed pivot, zero left encoders, RUN beyond stall budget and revoke')
 node.destroy_node()
 rclpy.shutdown()

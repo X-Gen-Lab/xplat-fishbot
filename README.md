@@ -14,7 +14,7 @@ bash scripts/build.sh sil "$HOME/fishbot-sil-$(git rev-parse --short HEAD)"
 python3 -B scripts/preview.py
 ```
 
-SIL 输出路径必须尚不存在。查看 `report.json`、同名输入和 CSV，按[模型与指标](docs/control.md)解读。打开 `build/preview/index.html` 可用方向键浏览 30 张 C 渲染帧。常见故障先查 [OLED 页面与故障码](docs/panel.md)及串口的 `fishbot`、`timing`。切页和重连均不会清除锁存。
+SIL 输出路径必须尚不存在。查看 `report.json`、同名输入和 CSV，按[模型与指标](docs/control.md)解读。打开 `build/preview/index.html` 可用方向键浏览 35 张 C 渲染帧。常见故障先查 [OLED 页面与故障码](docs/panel.md)及串口的 `fishbot`、`timing`。切页和重连均不会清除锁存。
 
 ## 从配置到装配
 

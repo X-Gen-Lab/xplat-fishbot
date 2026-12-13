@@ -366,7 +366,11 @@ static void fault(fb_frame_t f, const fb_view_t* v) {
         right(f, 36, s_wheel[i->failed_wheel - 1 + (i->commissioned ? 4 : 0)]);
     }
     text(f, 1, 46, i->disabled ? "NO PERMIT / SW OFF" : "NO PERMIT / CHECK");
-    text(f, 1, 56, "CHECK DIAGNOSTICS");
+    text(f, 1, 56,
+         i->off_failures
+             ? (i->timing_faults ? "OFF FAIL + TIMING" : "OFF FAIL RECORDED")
+         : i->timing_faults ? "TIMING RECORDED"
+                            : "CHECK DIAGNOSTICS");
 }
 
 /** \brief           Report source counters without adding polling. */

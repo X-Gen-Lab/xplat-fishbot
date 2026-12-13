@@ -37,7 +37,8 @@ class Diagnostics(Node):
         if f is not None:
             status.values = [KeyValue(key=k, value=str(getattr(f, k))) for k in (
                 'cycle', 'sample_us', 'state', 'disabled', 'commissioned', 'reason',
-                'faults', 'write_mask', 'failed_wheel', 'worst_us', 'imu_status',
+                'faults', 'fault_write_mask', 'off_failed', 'off_failures',
+                'timing_failed', 'timing_faults', 'write_mask', 'failed_wheel', 'worst_us', 'imu_status',
                 'sonar_status', 'odom_valid', 'imu_fused', 'led_failed')]
         if (f is None or monotonic_ns() - self.arrival >= 150000000
                 or not 0 <= time_ns() // 1000 - f.sample_us < 200000):

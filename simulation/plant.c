@@ -63,6 +63,7 @@ void fb_plant_init(fb_plant_t* p, bool mecanum, uint32_t seed) {
     model.commissioned = true;
     model.channel_mask = 15;
     model.imu_axis = 3;
+    model.deadband = FB_MODEL_DEADBAND;
     model.gyro_bias_radps = FB_MODEL_BIAS;
     model.g.type = mecanum ? FB_MECANUM_X : FB_DIFFERENTIAL;
     fb_control_init(&p->control, &model);

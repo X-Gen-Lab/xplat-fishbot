@@ -138,6 +138,10 @@ static void navigation(fb_panel_t* p, fb_panel_input_t* i) {
     show(p, i, 90000000, FB_PAGE_FAULT);
     fb_frame_t timed;
     memcpy(timed, p->image, sizeof timed);
+    i->off_failures = 1;
+    show(p, i, 90000000, FB_PAGE_FAULT);
+    assert(memcmp(timed, p->image, sizeof timed));
+    i->off_failures = 0;
     i->boot = FB_TIMER_FAILED;
     show(p, i, 90000001, FB_PAGE_FAULT);
     assert(memcmp(timed, p->image, sizeof timed));

@@ -21,6 +21,9 @@ CAPTIONS = {
     "extreme": "带符号边界", "peak": "计数上限",
     "armed": "已许可 · 输出禁能", "degraded": "感知异常", "estimate": "未标定估算",
     "timer": "控制定时器启动失败", "channel": "M2 采样故障锁存",
+    "write_off": "写失败 · 关断失败", "retried": "重试成功 · 保留关断失败",
+    "secondary": "写失败 · 关断失败与超期", "late_off": "超期 · 关断历史",
+    "estop_late": "急停 · 关断超期",
 }
 
 

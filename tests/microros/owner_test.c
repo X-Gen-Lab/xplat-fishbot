@@ -277,6 +277,10 @@ bool fb_snapshot(fb_control_snapshot_t* control, fb_readings_t* sensors) {
         disconnect();
     if (test("old-fault") || test("fault")) {
         control->state = FB_FAULT;
+        control->fault_write_mask = 3;
+        control->off_failed = control->timing_failed = true;
+        control->off_failures = 5;
+        control->timing_faults = 2;
         control->session = test("old-fault") ? 42 : s_active;
         control->idle_token = control->arm_epoch = 14;
         control->request_id = control->last_seq = 73;
@@ -405,6 +409,8 @@ int rcl_publish(rcl_publisher_t* pub, const void* msg, void* alloc) {
     assert(pub && !alloc && s_active && s_synced);
     assert(f->session_id == (test("old-fault") ? 0 : s_active));
     if (test("fault") || test("old-fault")) {
+        assert(f->fault_write_mask == 3 && f->off_failed && f->timing_failed);
+        assert(f->off_failures == 5 && f->timing_faults == 2);
         assert(f->state == FB_FAULT && !f->idle_token && !f->arm_epoch);
         assert(f->request_id == (test("old-fault") ? 0 : 73));
         assert(f->last_seq == f->request_id);

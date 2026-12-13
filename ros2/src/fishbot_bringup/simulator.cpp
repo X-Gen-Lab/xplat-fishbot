@@ -136,6 +136,11 @@ class Simulator : public rclcpp::Node {
         f.faults = c.faults;
         f.failed_wheel = c.failed_wheel;
         f.write_mask = c.write_mask;
+        f.fault_write_mask = c.fault_write_mask;
+        f.off_failed = c.off_failed;
+        f.off_failures = c.off_failures;
+        f.timing_failed = c.timing_failed;
+        f.timing_faults = c.timing_faults;
         f.odom_valid = c.odom_valid;
         f.pose = {c.pose.x, c.pose.y, c.pose.yaw};
         f.twist = {float(c.twist.x), float(c.twist.y), float(c.twist.yaw)};

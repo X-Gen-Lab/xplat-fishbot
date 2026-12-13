@@ -15,7 +15,7 @@
 | `scripts/ros_check.sh` | Humble 本机 DDS、安装后启动、TF、旧帧、撤销、SLAM 和 Nav2 模拟目标 |
 | `scripts/agent_check.sh` | Linux 客户端、生产会话与回环 Agent，独立实体重建、时间同步、收发与断连 |
 | `scripts/build.sh qualification` | [两次隔离冷检出](build.md)、两类固件逐字节对比、四次 QEMU、ROS、Agent、归档与摘要。独立角色须另行签署观测 |
-| `scripts/preview.py` | 对照[显示规范](panel.md)检查 30 张合成场景，包含边界数字、零反馈和关断异常 |
+| `scripts/preview.py` | 对照[显示规范](panel.md)检查 35 张合成场景，包含边界数字、零反馈和关断异常 |
 
 产品参数按 [Schema](../config/product.schema.json) 和组合规则检查。`scripts/profile.py` 重算两个快照，`scripts/check_reference.py` 另用编译探针核对常量、接线和未签收边界。真实设备模式的变更须先有独立证据。
 

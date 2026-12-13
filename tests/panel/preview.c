@@ -124,6 +124,20 @@ int main(void) {
     i.reason = FB_OFF_FAILED;
     i.disabled = false;
     save(&i, FB_PAGE_FAULT, "off.raw");
+    i.reason = FB_WRITE_FAILED;
+    i.off_failures = 1;
+    i.off_failed = true;
+    save(&i, FB_PAGE_FAULT, "write_off.raw");
+    i.disabled = true;
+    i.off_failed = false;
+    save(&i, FB_PAGE_FAULT, "retried.raw");
+    i.timing_faults = 1;
+    save(&i, FB_PAGE_FAULT, "secondary.raw");
+    i.reason = FB_TIMING;
+    save(&i, FB_PAGE_FAULT, "late_off.raw");
+    i.off_failures = 0;
+    i.reason = FB_ESTOP;
+    save(&i, FB_PAGE_FAULT, "estop_late.raw");
     i = (fb_panel_input_t){.boot = FB_DRIVE_FAILED};
     save(&i, FB_PAGE_FAULT, "startup.raw");
     i = (fb_panel_input_t){

@@ -32,3 +32,9 @@ float32 range_m
 float32[9] pose_cov
 float32[9] twist_cov
 bool imu_fused
+# Per-release flags, first fault progress, lifetime counters.
+bool off_failed
+bool timing_failed
+uint8 fault_write_mask
+uint32 off_failures
+uint32 timing_faults

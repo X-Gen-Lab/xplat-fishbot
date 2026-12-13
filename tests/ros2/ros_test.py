@@ -115,12 +115,18 @@ try:
     assert access(False)
     print('PASS ROS new session rejects stale motion, invalid sensors and odometry suppressed')
     frame.state, frame.faults = 5, 1
+    frame.reason, frame.fault_write_mask = 10, 3
+    frame.off_failed, frame.off_failures, frame.timing_faults = False, 7, 2
     pump(.25)
     assert reports[-1].status[0].level == DiagnosticStatus.ERROR
     assert not access(True)
     pump(.35, send=False)
     assert reports[-1].status[0].level == DiagnosticStatus.STALE
     assert ('faults', '1') in [(kv.key, kv.value) for kv in reports[-1].status[0].values]
+    facts = {kv.key: kv.value for kv in reports[-1].status[0].values}
+    assert facts['reason'] == '10' and facts['fault_write_mask'] == '3'
+    assert facts['off_failed'] == 'False' and facts['off_failures'] == '7'
+    assert facts['timing_faults'] == '2'
     print('PASS diagnostic observation, fault and stale states with preserved fault count')
 finally:
     child.send_signal(signal.SIGINT)

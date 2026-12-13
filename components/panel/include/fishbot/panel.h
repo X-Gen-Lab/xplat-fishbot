@@ -50,6 +50,9 @@ typedef struct {
     fb_drive_reason_t reason;
     uint64_t sample_us;
     uint32_t cycle, worst_us, missed;
+    unsigned fault_write_mask;
+    uint32_t off_failures, timing_faults;
+    bool off_failed, timing_failed;
     bool commissioned, disabled, odom_valid, permitted;
     unsigned valid, failed_wheel, write_mask;
     fb_planar_t pose, twist;

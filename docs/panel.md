@@ -2,6 +2,8 @@
 
 板图和[机读记录](../boards/fishbot_4wd_v2/pinmap.json)支持 SSD1306 兼容、128×64、单色、地址 0x3C 的工作配置。历史上此地址有应答，旧画面经目视确认。控制器丝印、新布局实屏方向、亮度与数据线电平未复核。GPIO0 是 BOOT，装配没有可用按键输入。自动轮播不新增 GPIO。
 
+故障页保持首故障和轮位。SW OFF 表示最近一次软件关断成功，CHECK 表示尚未确认。底行 OFF FAIL RECORDED、TIMING RECORDED 或 OFF FAIL + TIMING 保留次级历史。重试成功后仍可见旧失败，次数见诊断。
+
 ## 信息层次
 
 | 页面 | 读法 |

@@ -36,8 +36,9 @@ static bool configured(const fb_calibration_t* g) {
         !(fabs(g->gyro_bias_radps) <= 1) ||
         !fb_motion_targets(&g->g, (fb_planar_t){0}, 0, 0, 1, speeds) ||
         !(g->kp > 0 && g->kp < 100 && g->ki >= 0 && g->ki < 1000 &&
-          g->max_duty > 0 && g->max_duty <= 1 &&
-          g->max_feedback_mps > g->g.max_mps && g->max_feedback_mps < 100) ||
+          g->max_duty > 0 && g->max_duty <= 1 && g->deadband >= 0 &&
+          g->deadband < g->max_duty && g->max_feedback_mps > g->g.max_mps &&
+          g->max_feedback_mps < 100) ||
         (g->channel_mask != 1 && g->channel_mask != 15))
         return false;
     for (int i = 0; i < 4; ++i) {
@@ -69,8 +70,10 @@ static void halt(fb_controller_t* c, fb_drive_reason_t reason, uint64_t now,
         c->reason = reason;
         c->stop_since = now;
         c->quiet_since = 0;
-        if (fault)
+        if (fault) {
+            c->fault_write_mask = c->write_mask;
             ++c->faults;
+        }
     }
     c->arm_epoch = c->idle_token = c->deadline = 0;
     c->cmd = (fb_planar_t){0};
@@ -122,10 +125,15 @@ static bool observe(fb_controller_t* c, const fb_feedback_t* s, uint32_t dt) {
         delta[i] = (int32_t)n * c->cfg.encoder_sign[i];
         if (n != 0)
             quiet = false;
-        if (n || c->duty[i])
-            c->quiet_us[i] = 0;
-        else if (c->quiet_us[i] < 1000000)
-            c->quiet_us[i] += dt;
+        /* No part of the sample spanning the zero write is evidence.
+         * A changed count moves the baseline to the end of this sample. */
+        if (c->duty[i])
+            c->quiet_from[i] = 0;
+        else if (n || !c->quiet_from[i])
+            c->quiet_from[i] = s->end;
+        uint64_t quiet_time = c->quiet_from[i] ? s->end - c->quiet_from[i] : 0;
+        c->quiet_us[i] =
+            quiet_time > UINT32_MAX ? UINT32_MAX : (uint32_t)quiet_time;
     }
     if (invalid) {
         c->failed_wheel = channel(invalid);
@@ -144,6 +152,8 @@ static bool observe(fb_controller_t* c, const fb_feedback_t* s, uint32_t dt) {
 static bool stopped(const fb_controller_t* c, uint64_t now) {
     return c->disabled && c->quiet_since && now - c->quiet_since >= 100000;
 }
+
+static void timing_fault(fb_controller_t* c, uint64_t now);
 
 /** \brief           Consume one mailbox snapshot without accessing drivers. */
 static void supervise(fb_controller_t* c, const fb_mailbox_t* m, uint64_t now) {
@@ -178,6 +188,10 @@ static void supervise(fb_controller_t* c, const fb_mailbox_t* m, uint64_t now) {
             fresh(r, c, c->idle_token, now) && r->received >= c->idle_since &&
             r->seq > c->request_id && !r->velocity.x && !r->velocity.y &&
             !r->velocity.yaw) {
+            if (UINT64_MAX - now < FB_MAX_TTL_US) {
+                timing_fault(c, now);
+                return;
+            }
             c->request_id = r->seq;
             c->idle_token = 0;
             c->arm_epoch = ++c->generation;
@@ -229,19 +243,42 @@ bool fb_control_retune(fb_controller_t* c, double kp, double ki) {
     return true;
 }
 
+/** \brief           Distinguish the port quantum from motor deadband. */
+static bool effective(const fb_controller_t* c, double duty) {
+    return fabs(duty) * FB_DUTY_TICKS >= 1 && fabs(duty) > c->cfg.deadband;
+}
+
+/** \brief           Count only time under a previously committed demand. */
+static void progress(fb_controller_t* c, int i, uint64_t now) {
+    if (c->quiet_us[i] >= 50000 || c->direction[i] * c->measured[i] > 0) {
+        c->stall_us[i] = 0;
+        c->stall_distance[i] = 0;
+    } else if (effective(c, c->duty[i])) {
+        uint64_t span = now - c->applied_at[i];
+        /* Only the PI effort above breakaway can support motion. Convert
+         * that margin back to velocity units and cap it by the intent. */
+        double supported = (fabs(c->duty[i]) - c->cfg.deadband) / c->cfg.kp;
+        c->stall_distance[i] +=
+            fmin(fabs(c->target[i]), supported) * (span * 1e-6);
+        c->stall_us[i] = span > UINT32_MAX - c->stall_us[i]
+                             ? UINT32_MAX
+                             : c->stall_us[i] + (uint32_t)span;
+    }
+    c->applied_at[i] = now;
+}
+
 /** \brief           Stage PI state until every channel commits. */
 static bool compute(fb_controller_t* c, uint32_t dt, uint64_t now,
                     double integral[4], double duty[4]) {
     const fb_calibration_t* g = &c->cfg;
     double* target = c->target;
+    for (int i = 0; i < 4; ++i)
+        progress(c, i, now);
     if (!fb_plan_step(&c->planner, &g->g, &g->limits, c->cmd, target)) {
         halt(c, FB_BAD_COMMAND, now, false);
         return false;
     }
     for (int i = 0; i < 4; ++i) {
-        /* A short coast or an uncommitted reversal cannot clear a stall. */
-        if (c->quiet_us[i] >= 50000 || c->direction[i] * c->measured[i] > 0)
-            c->stall_us[i] = 0;
         if (!(g->channel_mask & (1u << i)) || target[i] == 0) {
             c->reversing_us[i] = 0;
             continue;
@@ -258,7 +295,6 @@ static bool compute(fb_controller_t* c, uint32_t dt, uint64_t now,
             continue;
         }
         c->reversing_us[i] = 0;
-        c->direction[i] = sign;
         double e = target[i] - c->measured[i];
         double p = g->kp * e;
         double next = c->integral[i] + g->ki * e * (dt * 1e-6);
@@ -273,13 +309,18 @@ static bool compute(fb_controller_t* c, uint32_t dt, uint64_t now,
         duty[i] = g->motor_sign[i] * fmax(-limit, fmin(limit, p + integral[i]));
         /* A speed overshoot can reduce torque to zero, never reverse the
          * bridge. */
-        if (duty[i] * g->motor_sign[i] * sign < 0)
-            duty[i] = integral[i] = 0;
-        if (target[i] * c->measured[i] <= 0)
-            c->stall_us[i] += dt;
-        else
-            c->stall_us[i] = 0;
-        if (c->stall_us[i] >= 300000) {
+        if (duty[i] * g->motor_sign[i] * sign < 0) {
+            duty[i] = 0;
+            /* Below one count per sample, a single edge is not a
+             * sustained overspeed. Retain only same-direction bias. */
+            if (fabs(target[i]) * (dt * 1e-6) >= g->g.meters_per_count[i] ||
+                integral[i] * sign < 0)
+                integral[i] = 0;
+        }
+        /* Refuse another full hold if it would reach the 300 ms budget.
+         * A sub-count request alone cannot prove missing feedback. */
+        if (effective(c, duty[i]) && c->stall_us[i] >= 300000 - FB_PERIOD_US &&
+            c->stall_distance[i] >= g->g.meters_per_count[i]) {
             c->failed_wheel = (unsigned)i + 1;
             halt(c, FB_STALLED, now, true);
             return false;
@@ -288,40 +329,72 @@ static bool compute(fb_controller_t* c, uint32_t dt, uint64_t now,
     return true;
 }
 
+/** \brief           Preserve the transaction's first timing violation. */
+static void timing_fault(fb_controller_t* c, uint64_t now) {
+    if (!c->timing_failed && c->timing_faults != UINT32_MAX)
+        ++c->timing_faults;
+    c->timing_failed = true;
+    c->odom_valid = false;
+    halt(c, FB_TIMING, now, true);
+}
+
+/** \brief           Track monotonic time independently of lease policy. */
+static void observe_time(fb_controller_t* c, const fb_feedback_t* s,
+                         uint64_t now) {
+    bool rewind = now < c->checked_us || now < s->release;
+    uint64_t elapsed = now < s->release ? 0 : now - s->release;
+    if (elapsed > c->worst_us)
+        c->worst_us = elapsed > UINT32_MAX ? UINT32_MAX : (uint32_t)elapsed;
+    if (now > c->checked_us)
+        c->checked_us = now;
+    c->overrun |= elapsed >= FB_PERIOD_US;
+    if (rewind || c->overrun)
+        timing_fault(c, now);
+}
+
+bool fb_control_checkpoint(fb_controller_t* c, const fb_feedback_t* s,
+                           uint64_t now) {
+    observe_time(c, s, now);
+    if ((c->state == FB_RUN || c->state == FB_ARMED) && now >= c->deadline) {
+        c->odom_valid = false;
+        halt(c, FB_EXPIRED, now, false);
+        return false;
+    }
+    return !c->timing_failed;
+}
+
 /** \brief           Recheck cancellation and timing around each write. */
 static bool guard(fb_controller_t* c, const fb_feedback_t* s,
-                  const fb_actuator_t* a, uint64_t* last) {
+                  const fb_actuator_t* a) {
     bool cancel = a->cancelled(a->ctx);
-    uint64_t now = a->clock_us(a->ctx);
-    bool rewind = now < *last;
-    *last = now;
-    if (rewind || now - s->release >= FB_PERIOD_US)
-        halt(c, FB_TIMING, now, true);
-    else if (cancel || now >= c->deadline)
-        halt(c, cancel ? FB_REVOKED : FB_EXPIRED, now, false);
+    if (!fb_control_checkpoint(c, s, a->clock_us(a->ctx)))
+        return false;
+    if (cancel)
+        halt(c, FB_REVOKED, c->checked_us, false);
     return c->state == FB_RUN;
 }
 
 void fb_control_step(fb_controller_t* c, const fb_feedback_t* s,
                      const fb_mailbox_t* m, const fb_actuator_t* a) {
     double integral[4] = {0}, duty[4] = {0};
-    uint64_t now = s->end, last = now;
-    uint64_t dt = now - c->previous;
+    bool already_late;
+    uint64_t now = s->end;
+    uint64_t dt = now >= c->previous ? now - c->previous : 0;
     ++c->cycle;
     c->write_mask = 0;
+    c->off_failed = c->timing_failed = c->overrun = false;
     c->odom_valid = false;
     if (m->emergency)
         halt(c, FB_ESTOP, now, true);
+    observe_time(c, s, s->start);
+    if (s->missed || now < s->start || now - s->start > 1000 ||
+        (c->baseline && c->state != FB_FAULT &&
+         (dt < 5000 || dt > 15000 || s->release <= c->prev_release ||
+          s->release - c->prev_release != FB_PERIOD_US)))
+        timing_fault(c, now);
+    observe_time(c, s, now);
     if (c->state == FB_FAULT)
         goto off;
-    if ((c->baseline && s->release <= c->prev_release) || s->missed ||
-        s->start < s->release || now < s->start || now - s->start > 1000 ||
-        now - s->release >= FB_PERIOD_US ||
-        (c->baseline && (dt < 5000 || dt > 15000 ||
-                         s->release - c->prev_release != FB_PERIOD_US))) {
-        halt(c, FB_TIMING, now, true);
-        goto off;
-    }
     if (s->valid != 15 || (c->baseline && !observe(c, s, (uint32_t)dt))) {
         if (s->valid != 15)
             c->failed_wheel = channel(15u ^ s->valid);
@@ -336,29 +409,35 @@ void fb_control_step(fb_controller_t* c, const fb_feedback_t* s,
     supervise(c, m, now);
     if (c->state != FB_RUN || !compute(c, (uint32_t)dt, now, integral, duty))
         goto off;
+    if (!guard(c, s, a))
+        goto off;
     for (unsigned i = 0; i < 4; ++i) {
-        if (!guard(c, s, a, &last))
-            goto off;
         if (!a->write(a->ctx, i, duty[i])) {
             c->failed_wheel = i + 1;
             halt(c, FB_WRITE_FAILED, now, true);
+            fb_control_checkpoint(c, s, a->clock_us(a->ctx));
             goto off;
         }
         c->write_mask |= 1u << i;
+        if (!guard(c, s, a))
+            goto off;
+        if (effective(c, duty[i]) && !effective(c, c->duty[i]))
+            c->applied_at[i] = c->checked_us;
+        if (duty[i])
+            c->direction[i] = c->target[i] > 0 ? 1 : -1;
     }
-    if (!guard(c, s, a, &last))
-        goto off;
     memcpy(c->duty, duty, sizeof duty);
     memcpy(c->integral, integral, sizeof integral);
     c->disabled = false;
-    goto finish;
+    if (fb_control_checkpoint(c, s, a->clock_us(a->ctx)))
+        return;
 off:
-    c->checked_us = last;
+    already_late = c->timing_failed;
     fb_control_off(c, a);
-finish:
-    c->checked_us = last;
-    if (!fb_control_checkpoint(c, s, a->clock_us(a->ctx)))
+    if (!fb_control_checkpoint(c, s, a->clock_us(a->ctx)) && !already_late) {
         fb_control_off(c, a);
+        fb_control_checkpoint(c, s, a->clock_us(a->ctx));
+    }
 }
 
 void fb_control_off(fb_controller_t* c, const fb_actuator_t* a) {
@@ -367,23 +446,11 @@ void fb_control_off(fb_controller_t* c, const fb_actuator_t* a) {
     memset(c->stall_us, 0, sizeof c->stall_us);
     memset(c->reversing_us, 0, sizeof c->reversing_us);
     c->disabled = a->off(a->ctx);
-    if (!c->disabled)
+    memset(c->stall_distance, 0, sizeof c->stall_distance);
+    if (!c->disabled) {
+        c->off_failed = true;
+        if (c->off_failures != UINT32_MAX)
+            ++c->off_failures;
         halt(c, FB_OFF_FAILED, c->checked_us, true);
-}
-
-bool fb_control_checkpoint(fb_controller_t* c, const fb_feedback_t* s,
-                           uint64_t now) {
-    bool late = now < c->checked_us || now < s->release ||
-                now - s->release >= FB_PERIOD_US;
-    bool expired =
-        (c->state == FB_RUN || c->state == FB_ARMED) && now >= c->deadline;
-    c->checked_us = now;
-    if (now - s->release > c->worst_us && now - s->release <= UINT32_MAX)
-        c->worst_us = (uint32_t)(now - s->release);
-    if (late || expired) {
-        c->odom_valid = false;
-        halt(c, late ? FB_TIMING : FB_EXPIRED, now, late);
-        return false;
     }
-    return true;
 }

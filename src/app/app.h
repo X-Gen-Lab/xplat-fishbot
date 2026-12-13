@@ -22,6 +22,9 @@ typedef struct {
     uint64_t session, idle_token, arm_epoch, request_id, last_seq;
     uint32_t cycle, worst_us, missed, faults, counts[4];
     unsigned channel_mask, failed_wheel, write_mask, valid;
+    unsigned fault_write_mask;
+    uint32_t off_failures, timing_faults;
+    bool off_failed, timing_failed;
     bool commissioned, disabled, odom_valid;
     fb_drive_state_t state;
     fb_drive_reason_t reason;

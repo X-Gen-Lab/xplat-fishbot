@@ -201,9 +201,17 @@ void vTaskDelay(unsigned ms) {
 
 int64_t esp_timer_get_time(void) {
     static int s_reads;
-    if (s_in_worker && s_now == 520030 && ++s_reads == 2 &&
-        fail("publish-late"))
-        s_now = 530000;
+    if (s_in_worker && s_now >= 520030) {
+        ++s_reads;
+        if (fail("publish-late") && s_reads == 2)
+            s_now = 530000;
+        if (fail("late-rewind"))
+            s_now = s_reads == 2 ? 530010 : s_reads > 2 ? 529900 : s_now;
+        if (fail("copy-late") && s_reads == 4)
+            s_now = 530001;
+        if (fail("copy-rewind") && s_reads == 4)
+            s_now = 520029;
+    }
     return (int64_t)s_now;
 }
 
@@ -325,13 +333,29 @@ static void check_worker(void) {
         fail("timer-create") || fail("timer-start") || fail("timer-delete");
     bool timing = timer || fail("timeout") || fail("skipped");
     assert(panel.boot == (timer ? FB_TIMER_FAILED : FB_READY));
-    assert(s_off == (timer ? 1U : fail("publish-late") ? 3U : 2U));
+    bool publication = fail("publish-late") || fail("late-rewind") ||
+                       fail("copy-late") || fail("copy-rewind");
+    assert(s_off == (timer ? 1U : publication ? 3U : 2U));
+    assert(panel.off_failures == copy.off_failures &&
+           panel.disabled == copy.disabled);
+    assert(copy.off_failures == (fail("off") ? 2u : 0));
+    assert(panel.timing_faults == copy.timing_faults);
+    if (publication) {
+        assert(copy.timing_faults == 1 && copy.timing_failed);
+        assert(!copy.odom_valid && !copy.valid && !copy.arm_epoch);
+    }
     assert(s_deletes == (unsigned)(timer && !fail("timer-create")));
     assert(s_timer_leak_reported == fail("timer-delete"));
     assert(copy.missed == (unsigned)timing);
     if (fail("publish-late")) {
         assert(copy.reason == FB_TIMING && copy.state == FB_FAULT);
         assert(!copy.valid && copy.disabled && copy.worst_us == 10000);
+    } else if (publication) {
+        assert(copy.state == FB_FAULT && copy.reason == FB_TIMING &&
+               copy.disabled);
+        assert(copy.worst_us == (fail("late-rewind") ? 10010u
+                                 : fail("copy-late") ? 10001u
+                                                     : 30u));
     } else if (timing || fail("partial") || fail("off")) {
         assert(copy.state == FB_FAULT && !copy.valid);
         assert(copy.reason == (timing            ? FB_TIMING

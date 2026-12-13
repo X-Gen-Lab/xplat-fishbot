@@ -44,8 +44,9 @@ fb_view_t fb_panel_view(const fb_panel_input_t* in, uint64_t now) {
 static uint32_t priority(const fb_view_t* v) {
     const fb_panel_input_t* i = v->input;
     if (i->state == FB_FAULT || i->boot >= FB_DRIVE_FAILED)
-        return 0x80000000u | (unsigned)i->reason << 8 | (unsigned)i->boot << 1 |
-               i->disabled;
+        return 0x80000000u | (unsigned)(i->off_failures != 0) << 24 |
+               (unsigned)(i->timing_faults != 0) << 23 |
+               (unsigned)i->reason << 8 | (unsigned)i->boot << 1 | i->disabled;
     return (unsigned)i->boot << 20 | (unsigned)i->state << 16 |
            (unsigned)i->link.state << 8 | (unsigned)v->fresh << 7 |
            (unsigned)i->disabled << 6 | (unsigned)i->permitted << 5 |

@@ -31,7 +31,7 @@ for mode in local ros; do
         components/motion/motion.c tests/app/startup_test.c -lm -o "$work/$mode"
     for fault in none drive close i2c gpio prepare sensors worker cleanup \
                  timer-create timer-start timer-delete skipped timeout \
-                 off partial publish-late; do
+                 off partial publish-late late-rewind copy-late copy-rewind; do
         "$work/$mode" "$fault"
     done
     echo "PASS $mode startup, ownership, missed releases, stale snapshots and revocation"

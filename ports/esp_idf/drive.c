@@ -22,7 +22,7 @@
 #error Insufficient hardware resources
 #endif
 
-enum { FB_PWM_PERIOD = 500, FB_LIMIT = 30000 };
+enum { FB_PWM_PERIOD = FB_DUTY_TICKS + 1, FB_LIMIT = 30000 };
 typedef struct {
     pcnt_unit_handle_t unit;
     pcnt_channel_handle_t input[2];
