@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from mobile_assets import MOBILE_HEADERS, MOBILE_SOURCES, web_image
 from check_board import ROOT, resolve, signals_of, verify
 
 
@@ -29,7 +30,8 @@ def main():
     parser.add_argument("xplat", type=Path)
     parser.add_argument("--write-pins", action="store_true")
     parser.add_argument("--stage", type=Path)
-    parser.add_argument("--local", action="store_true", help="export a transport-free development stage")
+    parser.add_argument("--mode", choices=("local", "microros", "mobile", "hybrid"),
+                        default="microros", help="select the exported product assembly")
     args = parser.parse_args()
     inspect_tree()
     repo = args.xplat.resolve()
@@ -57,7 +59,8 @@ def main():
         check_export(plan, export)
         with tempfile.TemporaryDirectory(dir=stage.parent) as staging:
             job = Path(staging) / "product"
-            assemble(plan, job, repo, not args.local)
+            assemble(plan, job, repo, args.mode in ("microros", "hybrid"),
+                     args.mode in ("mobile", "hybrid"))
             shutil.copytree(export, job / "components")
             shutil.copy2(Path(tmp) / "resolved.json", job / "resolved.json")
             job.rename(stage)
@@ -80,7 +83,7 @@ def check_export(plan, export):
                     f"export drift: {name}")
 
 
-def assemble(plan, stage, repo, ros):
+def assemble(plan, stage, repo, ros, mobile=False):
     spec = plan["packages"][plan["application"]]
     template = ROOT / "integrations/microros"
     main = stage / "main"
@@ -88,11 +91,22 @@ def assemble(plan, stage, repo, ros):
     templates = ["CMakeLists.txt"]
     if ros:
         templates.extend(["defaults", "app-colcon.meta"])
+        if not mobile:
+            templates.append("ros.defaults")
     for name in templates:
         shutil.copyfile(child(template, name), stage / name)
     for file in (template / "main").iterdir():
         if file.name == "CMakeLists.txt" or (ros and file.suffix in {".c", ".h"}):
             shutil.copyfile(child(template / "main", file.name), main / file.name)
+    if mobile:
+        service = ROOT / "integrations/mobile"
+        if not ros:
+            for name in ("network.c", "network.h"):
+                shutil.copyfile(child(template / "main", name), main / name)
+        for name in MOBILE_SOURCES + MOBILE_HEADERS:
+            shutil.copyfile(child(service, name), main / name)
+        shutil.copyfile(child(service, "esp.defaults"), stage / "esp.defaults")
+        (main / "console.gz").write_bytes(web_image()[0])
     for path, content in plan["generated"].items():
         require(path in {"generated/xp_devices.c", "generated/xp_devices.h"}, path)
         dest = main / Path(path).name
@@ -116,6 +130,8 @@ def assemble(plan, stage, repo, ros):
                for x in app["sources"]]
     cmake.write_text(
         f"set(FISHBOT_ROS {int(ros)})\n"
+        f"set(FISHBOT_MOBILE {int(mobile)})\n"
+        f"set(FISHBOT_MOBILE_SOURCES {' '.join(MOBILE_SOURCES) if mobile else ''})\n"
         f"set(FISHBOT_APP_SOURCES {' '.join(sources)})\n"
         f"set(FISHBOT_APP_INCLUDES app)\n"
         f"set(FISHBOT_APP_REQUIRES {' '.join(app['requires'] + app['priv_requires'])})\n")

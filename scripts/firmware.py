@@ -1,4 +1,4 @@
-"""Offline ESP32-S3 assemblies. The two development targets use disposable Ninja trees."""
+"""Offline ESP32-S3 assemblies. The development targets use disposable Ninja trees."""
 import argparse
 from hashlib import sha256
 import importlib.metadata as metadata
@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 from time import monotonic
 
 from image_check import verify
+from mobile_assets import web_image
 from layout import BOARD, ROOT, json_file, require
 
 BUILD = ROOT / "build"
@@ -110,9 +111,12 @@ def inputs(mode, platform, py):
              "scripts": {name: digest(ROOT / "scripts" / name) for name in
                          ("build.sh", "firmware.py", "prepare.py", "restore.py", "image_check.py",
                           "brownout.py", "profile.py", "layout.py", "check_reference.py",
-                          "flash.py", "qemu.sh")},
+                          "flash.py", "qemu.sh", "mobile_assets.py")},
              "mode": mode}
-    if mode == "microros":
+    if mode in ("mobile", "hybrid"):
+        state["mdns"] = digest(ROOT / "dependencies/mdns.lock.json")
+        state["web"] = web_image()[1]
+    if mode in ("microros", "hybrid"):
         state["repos"] = digest(ROOT / "dependencies/repos.lock.json")
         state["colcon"] = output("dpkg-query", "-W", "python3-colcon-*").splitlines()
     return state
@@ -169,14 +173,21 @@ def exported(work, args, py, reused, state):
                PIP_NO_INDEX="1", PYTHONDONTWRITEBYTECODE="1", PYTHONNOUSERSITE="1",
                SOURCE_DATE_EPOCH="315532800", CMAKE_BUILD_PARALLEL_LEVEL="6")
     component = work / "components/micro_ros_espidf_component"
-    ros = args.mode == "microros"
+    ros = args.mode in ("microros", "hybrid")
+    mobile = args.mode in ("mobile", "hybrid")
     if not reused:
         if ros:
             run(sys.executable, "scripts/restore.py", args.cache, "--stage", work)
             run("colcon", "build", "--merge-install", "--cmake-args", "-DBUILD_TESTING=OFF",
                 "-DCMAKE_C_COMPILER=gcc", "-DCMAKE_CXX_COMPILER=gcc",
                 cwd=component / "micro_ros_dev", env=env)
+        if mobile:
+            run(sys.executable, "scripts/restore.py", args.cache, "--mdns", "--stage", work)
         defaults = "platform.defaults;idf.defaults" + (";defaults" if ros else "")
+        if mobile:
+            defaults += ";esp.defaults"
+        elif ros:
+            defaults += ";ros.defaults"
         run("cmake", "-GNinja", "-S", ".", "-B", "build", f"-DPYTHON={py}",
             "-DIDF_TARGET=" + state["sdk"]["board"], "-DPROJECT_VER=" + state["version"],
             "-DSDKCONFIG_DEFAULTS=" + defaults, cwd=work, env=env)
@@ -205,12 +216,13 @@ def build(args):
         run(*prepare)
         native(work, platform, py)
     else:
+        prepare.extend(["--mode", mode])
         reused = False
         if dev:
             work.mkdir(exist_ok=True)
             with TemporaryDirectory(dir=BUILD) as temp:
                 draft = Path(temp) / "product"
-                run(*prepare, "--stage", draft, *(["--local"] if mode == "local" else []))
+                run(*prepare, "--stage", draft)
                 work, reused = development_stage(draft, work, state)
         else:
             run(*prepare, "--stage", work)
@@ -226,7 +238,7 @@ def build(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("local", "microros"))
+    parser.add_argument("mode", choices=("local", "microros", "mobile", "hybrid"))
     parser.add_argument("xplat", type=Path)
     parser.add_argument("--cache", type=Path)
     parser.add_argument("--incremental", action="store_true")
