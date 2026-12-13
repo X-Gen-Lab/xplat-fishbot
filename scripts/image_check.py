@@ -19,10 +19,14 @@ def qemu_cycle(text):
     rows = re.findall(r"fishbot: n=(\d+) state=(\d+) reason=(\d+) disabled=(\d+) commissioned=(\d+)", text)
     require(len(rows) >= 3 and int(rows[-1][0]) > 150, f"insufficient QEMU observations: {rows}")
     require(all(row[1:] == ("1", "0", "1", "0") for row in rows), "unexpected QEMU state")
+    # Default-zero snapshots alone do not show that the sensor task ran.
+    warnings = re.findall(r"(?m)^W \(\d+\) supply: ADC unavailable\r?$", text)
+    require(len(warnings) == 1 and "supply: ADC release failed" not in text,
+            "expected a single clean ADC fallback in QEMU")
     lines = [line for line in text.splitlines() if "fishbot: n=" in line]
     require(len(lines) == len(rows) and
-            all(re.search(r"\blocal_manual=0 active_mask=\d+ input_mv=0 supply_ready=0\b", line)
-                for line in lines), "virtual boot must report no manual mode or supply")
+            all(re.search(r"\blocal_manual=0 active_mask=1 input_mv=0 supply_ready=0\b", line)
+                for line in lines), "unexpected virtual drive mask, manual mode or supply")
     require(all(int(b[0]) > int(a[0]) for a, b in zip(rows, rows[1:])), "stalled QEMU clock")
     require(not re.search(r"overrun=[1-9]|timing: first=|Guru Meditation|abort\(\)", text),
             "QEMU fault or overrun")

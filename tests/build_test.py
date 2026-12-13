@@ -77,8 +77,13 @@ def reject(fn, *args):
 def test_virtual_supply():
     rows = [f"fishbot: n={n} state=1 reason=0 disabled=1 commissioned=0 "
             "local_manual=0 active_mask=1 input_mv=0 supply_ready=0" for n in [1, 101, 201]]
-    log = "\n".join(rows)
+    warning = "W (223) supply: ADC unavailable"
+    log = "\n".join([warning, *rows])
     require(qemu_cycle(log) == 201, "valid virtual boot")
+    reject(qemu_cycle, "\n".join(rows))
+    reject(qemu_cycle, warning + "\n" + log)
+    reject(qemu_cycle, "W (222) supply: ADC release failed\n" + log)
+    reject(qemu_cycle, log.replace("active_mask=1", "active_mask=15", 1))
     for original, wrong in (("input_mv=0", "input_mv=11700"), ("supply_ready=0", "supply_ready=1"),
                             ("local_manual=0", "local_manual=1"), ("supply_ready=0", "")):
         reject(qemu_cycle, log.replace(original, wrong, 1))

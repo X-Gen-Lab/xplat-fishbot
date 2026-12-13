@@ -52,7 +52,7 @@
 | G17 CI、G18 重建 | 同提交远端全量任务、原有回归、双冷回执和反例、物料及各产物摘要 |
 | G19 独立审查、G20 交付 | 两组独立审查和独立 QA、版本、许可、文档和离线报告逐项核对 |
 
-ESP32-S3 模型没有可用的 SENS 单次转换。ESP-IDF 5.5.6 会在进入应用前执行 [ADC 初始化](https://github.com/espressif/esp-idf/blob/v5.5.6/components/esp_adc/adc_common.c)。[模拟启动脚本](../scripts/qemu.sh)每次新建 [QEMU 的临时 eFuse 文件](https://docs.espressif.com/projects/esp-idf/en/v5.5.6/esp32s3/api-guides/tools/qemu.html)，只设置 [BLOCK2 中的 ADC 校准格式版本](https://github.com/espressif/esp-idf/blob/v5.5.6/components/efuse/esp32s3/esp_efuse_table.csv)，避免构造阶段等待自校准。不从实板读取，不改应用镜像，也不提供虚拟电池读数。每个控制快照都应报告 `local_manual=0`、`input_mv=0` 和 `supply_ready=0`。供电有效、掉电与恢复在主机夹具验证。
+ESP32-S3 模型没有可用的 SENS 单次转换。ESP-IDF 5.5.6 会在进入应用前执行 [ADC 初始化](https://github.com/espressif/esp-idf/blob/v5.5.6/components/esp_adc/adc_common.c)。[模拟启动脚本](../scripts/qemu.sh)每次新建 [QEMU 的临时 eFuse 文件](https://docs.espressif.com/projects/esp-idf/en/v5.5.6/esp32s3/api-guides/tools/qemu.html)，只设置 [BLOCK2 中的 ADC 校准格式版本](https://github.com/espressif/esp-idf/blob/v5.5.6/components/efuse/esp32s3/esp_efuse_table.csv)，避免构造阶段等待自校准。不从实板读取，不改应用镜像，也不提供虚拟电池读数。日志须恰好出现一次 `supply: ADC unavailable`，不得报告 ADC 释放失败。每个控制快照都应报告 `local_manual=0`、`active_mask=1`、`input_mv=0` 和 `supply_ready=0`。供电有效、掉电与恢复在主机夹具验证。
 
 常规资格入口不会等待 24 小时，正式候选须另跑长测并核对同一 SHA。浏览器自动化不能签收 Android 和 iOS 实机，QEMU 不含真实射频、机械或证书工位。阻断问题修复后重新冻结，旧回执不能沿用。未通过适用软件门不得声明交付。正式发行另需授权。
 
