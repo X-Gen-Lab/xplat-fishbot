@@ -52,7 +52,7 @@ def test_cache(root):
 
 
 def test_impact():
-    all_checks = {"host", "platform", "local", "microros", "sil", "ros", "agent"}
+    all_checks = {"host", "platform", "local", "microros", "sil", "ros", "agent", "web", "mobile", "hybrid"}
     for path in ("src/main.c", "project.json", "simulation/model.h", "config/product.json",
                  "components/motion/motion.c", ".github/workflows/ci.yml", "unclassified"):
         require(select(["docs/architecture.md", path]) == all_checks, path)
@@ -104,7 +104,7 @@ def test_feedback():
 
 
 def test_matrix():
-    full = {"host", "platform", "local", "microros", "sil", "ros", "agent"}
+    full = {"host", "platform", "local", "microros", "sil", "ros", "agent", "web", "mobile", "hybrid"}
     interface = {"host", "platform", "microros", "agent", "ros"}
     matrix = [
         (full, ["components/panel/include/fishbot/panel.h", "config/product.schema.json",
@@ -131,10 +131,15 @@ def test_matrix():
                         ("push", "deadbeef"*5), ("workflow_dispatch", "HEAD")):
         with patch.dict(os.environ, {"GITHUB_EVENT_NAME": event, "BASE": base, "GITHUB_REF": ""}):
             require(select(changes()) == full, event)
-    jobs = {k: {"result": "success"} for k in ("fast","host","platform","firmware","sil","ros","agent")}
+    jobs = {k: {"result": "success"} for k in ("fast","host","platform","firmware","sil","ros","agent","web")}
     flags = {k: "1" for k in jobs if k not in ("firmware", "fast")}
-    scope = jobs["fast"]["outputs"] = dict(flags, firmware='["local","microros"]')
+    scope = jobs["fast"]["outputs"] = dict(flags, firmware='["hybrid","local","microros","mobile"]')
     verify(jobs, True)
+    require(select(["clients/web/src/app.ts"]) == {"hybrid", "mobile", "web", "ros"}, "web impact")
+    require({"hybrid", "mobile", "microros"} <=
+            select(["integrations/microros/main/network.c"]), "network impact")
+    with patch.dict(scope, firmware='["local","microros"]'):
+        reject(verify, jobs, True)
     for name, job in jobs.items():
         reject(verify, {k: v for k, v in jobs.items() if k != name}, True)
         for status in ("cancelled", "failure", "skipped"):

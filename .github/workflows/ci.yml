@@ -18,6 +18,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     outputs:
+      web: ${{ steps.select.outputs.web }}
       host: ${{ steps.select.outputs.host }}
       platform: ${{ steps.select.outputs.platform }}
       firmware: ${{ steps.select.outputs.firmware }}
@@ -33,6 +34,12 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: python3 scripts/ci_impact.py
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: clients/web/.node-version
+          cache: npm
+          cache-dependency-path: clients/web/package-lock.json
+      - run: bash scripts/web.sh build
       - name: Check layout, product constraints, formatting, documentation and gate selection
         run: |
           python3 -m venv "$RUNNER_TEMP/checks"
@@ -57,6 +64,33 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y python3-jsonschema
           PATH="/usr/bin:$PATH" bash scripts/check.sh
+
+  web:
+    name: mobile-integration
+    needs: fast
+    if: needs.fast.outputs.web == '1'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: clients/web/.node-version
+          cache: npm
+          cache-dependency-path: clients/web/package-lock.json
+      - run: bash scripts/web.sh build
+      - run: cd clients/web && npx playwright install --with-deps chromium webkit
+      - run: bash scripts/mobile.sh --test
+      - run: bash scripts/web.sh browser "$RUNNER_TEMP/browser"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: web-${{ github.sha }}
+          path: ${{ runner.temp }}/browser/
+          if-no-files-found: error
+          retention-days: 14
 
   platform:
     name: platform-contract
@@ -129,6 +163,11 @@ jobs:
             ~/.cache/fishbot/tools/dist
             ~/.cache/fishbot/ros
           key: idf-jammy-${{ runner.arch }}-${{ matrix.mode }}-${{ hashFiles('boards/**/target.json', 'dependencies/*', 'scripts/ci_setup.sh') }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: clients/web/.node-version
+          cache: npm
+          cache-dependency-path: clients/web/package-lock.json
       - name: Restore SDK, tool archives and pinned source objects
         run: bash scripts/ci_setup.sh "${{ matrix.mode }}"
       - name: Offline build, model run and isolated cold comparison
@@ -150,8 +189,21 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: clients/web/.node-version
+          cache: npm
+          cache-dependency-path: clients/web/package-lock.json
+      - run: bash scripts/web.sh build
+      - run: cd clients/web && npx playwright install --with-deps chromium
       - run: bash scripts/ci_setup.sh ros
       - run: PATH="/usr/bin:/bin" bash scripts/build.sh ros "$RUNNER_TEMP/ros"
+      - name: Exercise the browser protocol through DDS, SLAM and Nav2
+        run: |
+          source /opt/ros/humble/setup.bash
+          source "$RUNNER_TEMP/ros/install/setup.bash"
+          export FISHBOT_ROS_BROWSER="$RUNNER_TEMP/nav-browser"
+          ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=72 bash scripts/mobile.sh --test-ros
 
   agent:
     name: micro-ROS Agent
@@ -176,7 +228,7 @@ jobs:
       - run: bash scripts/agent_check.sh "$RUNNER_TEMP/link" "$HOME/.cache/fishbot/agent/install" "$CACHE"
 
   qualification:
-    needs: [fast, host, platform, sil, firmware, ros, agent]
+    needs: [fast, host, web, platform, sil, firmware, ros, agent]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 3
@@ -202,10 +254,18 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.12.12'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: clients/web/.node-version
+          cache: npm
+          cache-dependency-path: clients/web/package-lock.json
+      - run: bash scripts/web.sh build
       - run: bash scripts/ci_setup.sh package
       - name: Recheck internal package without publishing binaries
         run: |
           bash scripts/build.sh local
           bash scripts/build.sh microros
+          bash scripts/build.sh mobile
+          bash scripts/build.sh hybrid
           bash scripts/build.sh package "$RUNNER_TEMP/candidate"
           cat "$RUNNER_TEMP/candidate/SHA256SUMS" >> "$GITHUB_STEP_SUMMARY"
