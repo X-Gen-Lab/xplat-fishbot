@@ -22,15 +22,18 @@ def binary32(v):
     return struct.unpack("f", struct.pack("f", v))[0]
 
 
+# Set a wheel target exactly to zero from the independently specified spans.
+diff_pivot = .25 * .177 / 2
+x_pivot_y = .05 - .125 * (.177 + .216) / 2
 for encode in (float, binary32):
     for sign in (-1, 1):
         for yaw in (-.25, .25):
-            rows = run(encode(sign * .045), 0, encode(yaw), 0, 520)
+            rows = run(encode(sign * diff_pivot), 0, encode(yaw), 0, 520)
             zero = 0 if yaw * sign > 0 else 1
             assert all(r["state"] == 3 and r[f"t{zero}"] == r[f"w{zero}"] == r[f"d{zero}"] == 0
                        for r in rows[14:])
             assert rows[-1][f"w{1-zero}"] * sign > 0
-        rows = run(encode(sign * .05), encode(sign * .014), encode(sign * .125), 1, 520)
+        rows = run(encode(sign * .05), encode(sign * x_pivot_y), encode(sign * .125), 1, 520)
         assert all(r["state"] == 3 and r["t0"] == r["w0"] == r["d0"] == 0 for r in rows[14:])
 print("PASS differential and X pivots at two precisions, both signs")
 
@@ -38,7 +41,7 @@ for v in (.0001, .00033, .0005, .001, .005, .006, .008, .012):
     rows = run(v, 0, 0, 0, 5200, block=5000)
     assert all(r["state"] == 3 for r in rows[14:5000]), v
     travel = rows[4999]["x"] - rows[3999]["x"]
-    assert abs(travel - 10*v) < .000103133, (v, travel)
+    assert abs(travel - 10*v) < .000076159, (v, travel)
     index = next(i for i, r in enumerate(rows) if r["state"] == 5)
     assert all(r["reason"] == 8 and r["disabled"] for r in rows[index:])
     if v >= .001:

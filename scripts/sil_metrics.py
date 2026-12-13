@@ -9,6 +9,6 @@ def check_metrics(name, case, result):
     elif "latch" not in case:
         require(position < .035 and result["peak_yaw_error_rad"] < .08, f"{name}: pose error")
     if name == "straight":
-        require(max(result["encoder_mae_mps"], result["steady_mae_mps"]) <= .0103133 and
-                result["settling_s"] <= 2.8 and result["overshoot_mps"] <= .0103133,
+        require(max(result["encoder_mae_mps"], result["steady_mae_mps"]) <= .0076159 and
+                result["settling_s"] <= 2.8 and result["overshoot_mps"] <= .0076159,
                 f"straight: step metrics {result}")

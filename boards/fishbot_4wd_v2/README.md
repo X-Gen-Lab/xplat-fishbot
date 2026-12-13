@@ -39,6 +39,6 @@
 
 [板描述](board.json)给出路线，[装配](../../project.json)选择设备和超声接口。PCNT 使用 4/4 单元，RMT RX 使用 1/4。两组 MCPWM 各管两个插座，10 MHz 时钟、500 计数每周期，目标 20 kHz。GPIO14、CAN、摄像头和按键没有产品运行时绑定。
 
-[标定配置](../../src/app/profile.h)采用差速估计，轮距 0.360 m，每计数 0.000103133 m。轮型、几何量、实际极性均待签收。插座号与逻辑轮位必须分别记录，四个 verified_wheel_position 保持空值。
+[观测配置](../../src/app/profile.h)采用 X 型麦轮名义模型，左右轮距 177 mm，前后轴距 216 mm，每计数 0.076159 mm。几何量、实际极性及机械安装仍待签收。[参数依据与复核](../../docs/control.md)。插座号与逻辑轮位必须分别记录，四个 verified_wheel_position 保持空值。
 
 在仓库根目录执行 `python3 -B scripts/check_reference.py`，编译实际配置后与独立表比对。参见[验收要求与实物限制](../../docs/verification.md)。

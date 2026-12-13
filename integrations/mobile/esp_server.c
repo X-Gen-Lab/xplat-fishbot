@@ -18,6 +18,7 @@
 #include "lwip/sockets.h"
 #include "mdns.h"
 #include "mobile.h"
+#include "profile.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -264,19 +265,21 @@ static void announce(const fb_esp_settings_t* cfg) {
 
 bool fb_esp_serve(const fb_esp_settings_t* cfg) {
     bool paired = cfg->secure && cfg->pairing[0];
-    s_options = (fb_mobile_options_t){.name = cfg->device,
+    s_options =
+        (fb_mobile_options_t){.name = cfg->device,
 #ifdef FISHBOT_ROS
-                                      .mode = "hybrid",
+                              .mode = "hybrid",
 #else
-                                      .mode = "mobile",
+                              .mode = "mobile",
 #endif
-                                      .network = cfg->ap ? "SoftAP" : "STA",
-                                      .motion = false,
-                                      .local = false,
-                                      .key = paired ? cfg->pairing : NULL,
-                                      .random = esp_random,
-                                      .config_version = cfg->version,
-                                      .configure = paired ? configure : NULL};
+                              .network = cfg->ap ? "SoftAP" : "STA",
+                              .mecanum = s_board_profile.g.type == FB_MECANUM_X,
+                              .motion = false,
+                              .local = false,
+                              .key = paired ? cfg->pairing : NULL,
+                              .random = esp_random,
+                              .config_version = cfg->version,
+                              .configure = paired ? configure : NULL};
     fb_mobile_init(&s_options);
     if (!start_server(cfg->secure))
         return false;

@@ -2,6 +2,8 @@
 
 面向 [FishBot 四驱 V2 板卡](boards/fishbot_4wd_v2/README.md)的底盘控制与工程平台。ESP32-S3 的 Local、Mobile、micro-ROS、Hybrid 固件和 Linux 虚拟底盘共用 C99 运动学、速度规划、PI、安全监督和状态估计。Host 可独立重放故障，ROS 2 Humble 可在本机建图与导航。
 
+当前板端采用 [X 型麦轮名义参数](docs/control.md)。USB 可复核四路原始计数，手机页面识别麦轮。
+
 **当前 4.0.0 是待验候选，尚未发行，实物禁止驱动。** `commissioned=false`，轮位和方向待签收。M2 曾未起转，超声近距记录不符，IMU 安装与里程未标定。软件关断不能证明电机已经失能。真实网络、闭环和负载待独立验收。请先读[实物限制](docs/verification.md)及[材料归属](notices/README.md)。
 
 ## 打开手机控制台

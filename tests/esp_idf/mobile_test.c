@@ -421,6 +421,8 @@ int main(int argc, char** argv) {
            s_ws->ws_post_handshake_cb(&req) == ESP_OK);
     strcpy(s_input, "{\"v\":1,\"type\":\"HELLO\",\"id\":1}");
     assert(s_ws->handler(&req) == ESP_OK && strstr(s_output, "DEVICE_INFO") &&
+           strstr(s_output, "\"mecanum\":true") &&
+           strstr(s_output, "\"commissioned\":false") &&
            strstr(s_output, "\"motion\":false") && !strstr(s_output, s_key));
     if (test("dev") || test("auth")) {
         assert(strstr(s_output, "\"configurable\":false"));

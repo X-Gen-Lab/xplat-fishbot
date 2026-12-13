@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "FishBot V3 static inputs in SI units",
+  "title": "FishBot V4 static inputs in SI units",
   "type": "object",
   "additionalProperties": false,
   "required": ["schema", "mode", "chassis", "period_us", "calibration", "control", "simulation"],
@@ -44,9 +44,11 @@
     "simulation": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["radius_m", "sonar_offset_m", "gyro_bias_radps", "tau_s", "gain_mps", "deadband"],
+      "required": ["radius_m", "motor_reduction", "counts_per_motor_rev", "sonar_offset_m", "gyro_bias_radps", "tau_s", "gain_mps", "deadband"],
       "properties": {
         "radius_m": {"$ref": "#/definitions/dimension"},
+        "motor_reduction": {"type": "integer", "minimum": 1, "maximum": 10000},
+        "counts_per_motor_rev": {"type": "integer", "minimum": 1, "maximum": 1000000},
         "sonar_offset_m": {"type": "number", "minimum": 0, "maximum": 1},
         "gyro_bias_radps": {"type": "number", "minimum": -1, "maximum": 1},
         "tau_s": {"$ref": "#/definitions/four"},

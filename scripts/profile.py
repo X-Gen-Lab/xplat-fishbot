@@ -33,6 +33,11 @@ def render(doc, pins):
     require(all(cal[k] is None for k in ("imu_vertical_axis", "gyro_bias_radps",
                                          "wheel_radius_m", "drive_ratio")),
             "no physical calibration evidence in this revision")
+    # FishROS stores the nominal travel per tick truncated to whole nanometres.
+    ticks = sim["motor_reduction"] * sim["counts_per_motor_rev"]
+    nominal = math.floor(math.tau * sim["radius_m"] * 1e9 / ticks) / 1e9
+    require(all(step == nominal for step in cal["meters_per_count"]),
+            "nominal wheel geometry and encoder scale disagree")
     require(control["max_feedback_mps"] > control["wheel_mps"] and
             sim["deadband"] < control["max_duty"], "invalid control envelope")
     rate = min(control["accel_mps2"], control["decel_mps2"])

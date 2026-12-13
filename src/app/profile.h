@@ -19,11 +19,11 @@ static const fb_wheel_map_t s_board_mapping = {.socket_of_wheel = {0, 1, 2, 3},
                                                .verified = false};
 
 static const fb_calibration_t s_board_profile = {
-    .g = {FB_DIFFERENTIAL,
-          0.36,
+    .g = {FB_MECANUM_X,
+          0.177,
           0.216,
           0.18,
-          {0.000103133, 0.000103133, 0.000103133, 0.000103133}},
+          {7.6159e-05, 7.6159e-05, 7.6159e-05, 7.6159e-05}},
     .limits = {0.18, 1.0, 0.8, 0.8, 8},
     .motor_sign = {-1, 1, -1, 1},
     .encoder_sign = {1, -1, 1, -1},

@@ -162,7 +162,8 @@ node.destroy_node()
 open_session(previous)
 with graph('mode:=simulation'):
     arm()
-    for v in (.045, -.045):
+    pivot = .25 * .177 / 2  # Half the nominal track times yaw rate.
+    for v in (pivot, -pivot):
         cmd = Twist()
         cmd.linear.x, cmd.angular.z = v, (.25 if v > 0 else -.25)
         first = state[-1].cycle

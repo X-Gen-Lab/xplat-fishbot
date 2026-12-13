@@ -1,13 +1,13 @@
 {
   "schema": 1,
   "mode": "observe",
-  "chassis": "differential",
+  "chassis": "mecanum_x",
   "period_us": 10000,
   "calibration": {
-    "source": "V2 d23c0476",
-    "track_m": 0.36,
+    "source": "FishROS four_driver_v2 f877bf6 + 4a60633, nominal, A longitudinal by photo",
+    "track_m": 0.177,
     "wheelbase_m": 0.216,
-    "meters_per_count": [0.000103133, 0.000103133, 0.000103133, 0.000103133],
+    "meters_per_count": [0.000076159, 0.000076159, 0.000076159, 0.000076159],
     "wheel_radius_m": null,
     "drive_ratio": null,
     "imu_vertical_axis": null,
@@ -26,7 +26,9 @@
     "max_feedback_mps": 1.5
   },
   "simulation": {
-    "radius_m": 0.05,
+    "radius_m": 0.024,
+    "motor_reduction": 45,
+    "counts_per_motor_rev": 44,
     "sonar_offset_m": 0.14,
     "gyro_bias_radps": 0.012,
     "tau_s": [0.075, 0.085, 0.09, 0.08],

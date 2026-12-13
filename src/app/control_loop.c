@@ -246,6 +246,13 @@ bool fb_control_create(void) {
         !fb_map_calibration(&s_board_mapping, &s_board_profile, &logical)) {
         return false;
     }
+    ESP_LOGI("geometry",
+             "nominal=%s track_mm=%u base_mm=%u step_nm=%u verified=%u",
+             logical.g.type == FB_MECANUM_X ? "mecanum_x" : "differential",
+             (unsigned)(logical.g.track_m * 1000 + .5),
+             (unsigned)(logical.g.wheelbase_m * 1000 + .5),
+             (unsigned)(logical.g.meters_per_count[0] * 1e9 + .5),
+             (unsigned)s_board_mapping.verified);
     fb_control_init(&s_owner, &logical);
     return s_owner.state != FB_FAULT &&
            xTaskCreatePinnedToCore(control_loop, "control", 8192, &s_owner, 18,
@@ -378,6 +385,12 @@ void fb_control_report(void) {
             r.sonar_status, (unsigned)uxTaskGetStackHighWaterMark(s_worker),
             (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+        if (!c.commissioned && c.valid == 15) {
+            ESP_LOGI("encoders", "n=%lu counts=%lu,%lu,%lu,%lu writes=%u",
+                     (unsigned long)c.cycle, (unsigned long)c.counts[0],
+                     (unsigned long)c.counts[1], (unsigned long)c.counts[2],
+                     (unsigned long)c.counts[3], c.write_mask);
+        }
     }
     report_timing();
 }
