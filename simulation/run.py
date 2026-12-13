@@ -13,6 +13,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 from layout import inspect_tree, require
+from sil_metrics import check_metrics
 
 EVENTS = ("none stall load slip sensors disconnect stale miss multiple write "
           "cancel encoder reconnect rearm duplicate slow emergency silence brake").split()
@@ -214,10 +215,6 @@ def evaluate(name, case, rows):
     errors = [abs(r[f"t{i}"] - r[f"w{i}"]) for r in active for i in range(4)]
     estimate = max(math.hypot(r["x"] - r["est_x"], r["y"] - r["est_y"]) for r in rows)
     yaw = max(abs(math.remainder(r["yaw"] - r["est_yaw"], 2*math.pi)) for r in rows)
-    if "latch" not in case and name != "slip":
-        check(estimate < .035 and yaw < .08, "pose error")
-    if name == "slip":
-        check(estimate > .005, "slip did not separate truth and odometry")
     timeline = [[n, int(r["state"]), int(r["reason"]), int(r["disabled"])]
                 for n, r in enumerate(rows) if not n or any(
                     rows[n-1][k] != r[k] for k in ("state", "reason", "disabled", "imu"))]
@@ -230,9 +227,8 @@ def evaluate(name, case, rows):
         overshoot = max(0, max(averages) - .1)
         encoder = statistics.mean(abs(r["vx"] - .1) for r in rows[314:])
         steady = statistics.mean(abs(r["body_vx"] - .1) for r in rows[314:])
-        check(max(encoder, steady) <= .0103133 and settled <= 2.8 and overshoot <= .0103133,
-              f"step metrics {steady}, {settled}, {overshoot}")
         result.update(encoder_mae_mps=encoder, settling_s=settled, overshoot_mps=overshoot, steady_mae_mps=steady)
+    check_metrics(name, case, result)
     return result
 
 

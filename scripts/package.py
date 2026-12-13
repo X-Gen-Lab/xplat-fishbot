@@ -12,9 +12,10 @@ import sys
 import tempfile
 
 from firmware import BUILD, RECORD, digest, output, run, source
-from image_check import verify
+from image_check import qemu_cycle, verify
 from layout import BOARD, ROOT, json_file, require
 from ros_processes import check_processes
+from sil_metrics import check_metrics
 
 MODES = ("local", "microros")
 
@@ -83,6 +84,36 @@ def check_commands(steps, driver):
                     f"wrong build or QEMU command: {key}")
 
 
+def check_agent(log):
+    """Require both matching peer observations and full client lifetimes."""
+    lines = log.splitlines()
+    samples = [line for line in lines if line.startswith("PASS Humble DDS via XRCE Agent")]
+    pattern = r"PASS Humble DDS via XRCE Agent, two synchronized sessions \{1001: (\d+), 1002: (\d+)\}"
+    counts = re.fullmatch(pattern, samples[0]) if len(samples) == 1 else None
+    require(counts and min(map(int, counts.groups())) >= 70, "incomplete Agent feedback")
+    times = [line.split() for line in lines if line.startswith("First feedback ")]
+    require(len(times) == 2 and all(len(t) == 5 and t[2:4] == [str(i), "elapsed"]
+                                  for i, t in enumerate(times, 1001)) and
+            0 <= float(times[0][4]) < float(times[1][4]) < 27, "invalid Agent observations")
+    client = lines[lines.index(samples[0]) + 1:-1]
+    require(len(client) == 10, "incomplete Agent client log")
+    last = 0
+    for number in (1, 2):
+        begin = 5 * (number - 1)
+        states = client[begin:begin + 3]
+        require(states == ["session state 2", "session state 3", "session state 7"],
+                "unexpected Agent link state")
+        totals = re.fullmatch(r"session (\d+) enable=(\d+) zero=(\d+) stop=(\d+) disconnects=(\d+)",
+                              client[begin + 3])
+        window = re.fullmatch(r"admission_us=(\d+) disconnect_us=(\d+)", client[begin + 4])
+        require(totals and window, "invalid Agent session")
+        session, enable, zero, stop, disconnects = map(int, totals.groups())
+        admitted, disconnected = map(int, window.groups())
+        require(session == disconnects == number and min(enable, zero, stop) > 0 and
+                last < admitted and disconnected - admitted >= 4300000, "incomplete Agent session")
+        last = disconnected
+
+
 def check_sil(path, cases, log):
     report = json_file(path)
     host, results = report["host"], report["results"]
@@ -101,6 +132,7 @@ def check_sil(path, cases, log):
                     for k in metrics) and re.fullmatch("[a-f0-9]{64}", result["sha256"]) and
                 result["timeline"] and f"PASS SIL {name} {result['timeline']}" in log,
                 f"invalid SIL observation: {name}")
+        check_metrics(name, cases["cases"][name], result)
 
 
 def check_ros(path, log):
@@ -121,7 +153,10 @@ def check_ros(path, log):
 
 def validate(evidence, current, records):
     """Check internal consistency of a local run. This is not a signature."""
-    receipt = json_file(evidence / "checks.json")
+    index = evidence / "checks.json"
+    require(index.is_file() and not index.is_symlink(), "missing original index")
+    original = digest(index)
+    receipt = json_file(index)
     hashes, steps = receipt["evidence"], receipt["steps"]
     require(receipt["commit"] == current["commit"] and
             receipt["images"] == {k: r["image"]["hashes"] for k, r in records.items()},
@@ -161,9 +196,10 @@ def validate(evidence, current, records):
                     f"unconfirmed result: {key}")
             if key in ("host", "agent", "ros"):
                 require(text.rstrip().endswith(marker), f"incomplete result: {key}")
+            require(not re.search(r"(?m)^(?:Traceback \(most recent call last\):|AssertionError\b|FAIL(?:ED)?\b)",
+                                  text), f"failed execution: {key}")
             if key == "agent":
-                require("PASS Humble DDS via XRCE Agent, two synchronized sessions" in text,
-                        "missing agent observation")
+                check_agent(text)
             if key in ("sil", "ros"):
                 name = "sil-report.json" if key == "sil" else "ros-packages.tsv"
                 require(step.get("outputs") == {name: hashes[name]} and
@@ -171,8 +207,13 @@ def validate(evidence, current, records):
             if key == "ros":
                 check_ros(evidence / name, text)
                 check_processes(text)
-                require("PASS DDS signed pivot" in text and "PASS Nav2 NavigateToPose" in text,
-                        "missing DDS or navigation result")
+                goal = re.findall(r"(?m)^PASS Nav2 NavigateToPose goal 0\.55 m, odom ([\d.-]+) m, "
+                                  r"(\d+) drive frames, revoked, no hardware-topic traffic$", text)
+                shared = re.findall(r"(?m)^PASS monotonic simulation clock, co-sampled scan/TF/odom/joints (\d+)$",
+                                    text)
+                require("PASS DDS signed pivot" in text and len(goal) == len(shared) == 1 and
+                        .420 <= float(goal[0][0]) <= .680 and int(goal[0][1]) > 0 and int(shared[0]) >= 2,
+                        "missing or inconsistent DDS or navigation result")
             if key == "sil":
                 check_sil(evidence / name, cases, text)
                 require("PASS shaft speed 0.012" in text and "PASS sustained load 18" in text and
@@ -182,7 +223,9 @@ def validate(evidence, current, records):
                 mode = key.split("-")[0]
                 flash = records[mode]["image"]["flash"]
                 boot = f"PASS verified virtual flash {mode} {flash['sha256']} {flash['segments'][-1]['sha256']}"
-                require(boot in text and text.rstrip().splitlines()[-1].startswith(marker),
+                last = qemu_cycle(text)
+                require(boot in text.splitlines() and
+                        text.rstrip().splitlines()[-1] == f"{marker}, last cycle {last}",
                         f"wrong QEMU input: {key}")
             continue
         mode = key.split("-")[0]
@@ -195,6 +238,10 @@ def validate(evidence, current, records):
                 {k: v for k, v in r.items() if k != "seconds"} ==
                 {k: v for k, v in records[mode].items() if k != "seconds"},
                 f"wrong checkout, build or mode: {key}")
+    reference = evidence.parent / "receipt.sha256"
+    require(reference.is_file() and not reference.is_symlink() and
+            reference.read_text() == f"{original}  receipt/checks.json\n" and digest(index) == original,
+            "receipt differs from the original qualification")
     return hashes
 
 
@@ -243,6 +290,7 @@ def bundle(dest, evidence=None):
             shutil.copyfile(source_dir / RECORD, target / RECORD)
         (root / "sbom.spdx.json").write_text(json.dumps(sbom(commit), indent=2) + "\n")
         if evidence:
+            tag_before = digest(evidence / "checks.json")
             hashes = validate(evidence, current, records)
             (root / "evidence").mkdir()
             for name, tag in hashes.items():
@@ -250,7 +298,8 @@ def bundle(dest, evidence=None):
                 shutil.copyfile(evidence / name, copied)
                 require(digest(copied) == tag, f"copy drift: {name}")
             shutil.copyfile(evidence / "checks.json", root / "checks.json")
-            require(json_file(root / "checks.json")["evidence"] == hashes, "receipt changed")
+            require(digest(root / "checks.json") == tag_before and
+                    json_file(root / "checks.json")["evidence"] == hashes, "receipt changed")
         (root / "RELEASE.md").write_text(
             f"# FishBot {version} 内部软件验证候选\n\n"
             f"源码提交 `{commit}`。固件未签收，`commissioned=false`，禁止驱动。\n\n"

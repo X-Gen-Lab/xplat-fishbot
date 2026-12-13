@@ -85,6 +85,10 @@ def qualify(out, selected):
                "evidence": {p.name: digest(p) for p in sorted(evidence.iterdir())}}
     (evidence / "checks.json").write_text(json.dumps(summary, indent=2) + "\n")
     if not selected:
+        # Record the producer's original index separately from the import.
+        tag = digest(evidence / "checks.json")
+        (out / "receipt.sha256").write_text(f"{tag}  receipt/checks.json\n")
+        print("Original receipt SHA256", tag, flush=True)
         check(first, out / "receipt-test.log", sys.executable, "-B", "tests/receipt_test.py", evidence)
         check(first, out / "package.log", sys.executable, "-B", "scripts/package.py",
               out / "candidate", "--evidence", evidence)

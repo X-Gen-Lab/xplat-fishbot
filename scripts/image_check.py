@@ -11,6 +11,19 @@ from flash import flash_record
 from layout import ROOT, json_file, require
 
 
+def qemu_cycle(text):
+    """Use the same guest observations at execution and receipt import."""
+    if not __debug__:
+        raise RuntimeError("QEMU checks require Python assertions")
+    rows = re.findall(r"fishbot: n=(\d+) state=(\d+) reason=(\d+) disabled=(\d+) commissioned=(\d+)", text)
+    require(len(rows) >= 3 and int(rows[-1][0]) > 150, f"insufficient QEMU observations: {rows}")
+    require(all(row[1:] == ("1", "0", "1", "0") for row in rows), "unexpected QEMU state")
+    require(all(int(b[0]) > int(a[0]) for a, b in zip(rows, rows[1:])), "stalled QEMU clock")
+    require(not re.search(r"overrun=[1-9]|timing: first=|Guru Meditation|abort\(\)", text),
+            "QEMU fault or overrun")
+    return int(rows[-1][0])
+
+
 def sha(path):
     return sha256(path.read_bytes()).hexdigest()
 
@@ -108,4 +121,8 @@ def verify(mode, base=None, locked=None):
 
 
 if __name__ == "__main__":
-    verify(sys.argv[1])
+    if sys.argv[1] == "--qemu":
+        cycle = qemu_cycle(Path(sys.argv[2]).read_text(errors="replace"))
+        print("PASS ESP32-S3 QEMU boot, offline disabled, last cycle", cycle)
+    else:
+        verify(sys.argv[1])

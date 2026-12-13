@@ -1,5 +1,6 @@
 """Use real completed observations. Re-index contradictory files and require rejection."""
 import json
+import re
 from pathlib import Path
 import shutil
 import sys
@@ -16,14 +17,58 @@ current = source()
 validate(original, current, records)
 for case in ("missing", "edited", "mode", "commit", "repeated", "failed-log", "skipped", "exit", "id",
              "sil-substitute", "ros-substitute", "sil-empty", "ros-empty", "child-error", "slam-exit",
-             "sim-exit", "sim-pid", "echo", "backup", "host-args", "ros-args", "agent-args", "sil-root", "style-args", "driver"):
+             "sim-exit", "sim-pid", "echo", "backup", "host-args", "ros-args", "agent-args", "sil-root",
+             "style-args", "driver", "peer-count", "client-hold", "client-stop", "client-sync",
+             "client-disconnect", "guest-armed", "guest-overrun", "guest-last", "reindexed", "no-reference",
+             "pose", "settling", "slip", "navigation"):
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp) / "receipt"
         shutil.copytree(original, folder)
+        reference = folder.parent / "receipt.sha256"
+        shutil.copyfile(original.parent / reference.name, reference)
         index = folder / "checks.json"
         data = json_file(index)
         path = folder / "local-b.json"
-        if case == "missing":
+        if case == "no-reference":
+            validate(folder, current, records)
+            reference.unlink()
+        elif case == "reindexed":
+            data["steps"]["host"]["id"] = "0" * 32
+        elif case in {"pose", "settling", "slip"}:
+            path = folder / "sil-report.json"
+            report = json_file(path)
+            scene, field, value = {"pose": ("straight", "peak_yaw_error_rad", .31),
+                                   "settling": ("straight", "settling_s", 9.0),
+                                   "slip": ("slip", "peak_position_error_m", 0)}[case]
+            report["results"][scene][field] = value
+            path.write_text(json.dumps(report))
+            log = folder / "sil.log"
+            log.write_text(log.read_text().replace(data["evidence"][path.name], digest(path)))
+            data["steps"]["sil"]["outputs"][path.name] = data["evidence"][path.name] = digest(path)
+            data["steps"]["sil"]["sha256"] = data["evidence"][log.name] = digest(log)
+        elif case == "navigation":
+            path = folder / "ros.log"
+            path.write_text(re.sub(r"goal 0\.55 m, odom [\d.-]+ m,", "goal 0.55 m, odom 0.038 m,",
+                                   path.read_text()))
+            data["steps"]["ros"]["sha256"] = data["evidence"][path.name] = digest(path)
+        elif case.startswith(("peer-", "client-", "guest-")):
+            key = "local-a-qemu" if case.startswith("guest-") else "agent"
+            path = folder / (key + ".log")
+            pattern, sub = {
+                "peer-count": (r"1001: \d+", "1001: 7"),
+                "client-hold": (r"disconnect_us=\d+", "disconnect_us=1"),
+                "client-stop": (r"stop=\d+", "stop=0"),
+                "client-sync": ("session state 7", "session state 5"),
+                "client-disconnect": ("disconnects=2", "disconnects=0"),
+                "guest-armed": ("state=1 reason=0 disabled=1", "state=2 reason=0 disabled=0"),
+                "guest-overrun": ("overrun=0", "overrun=1"),
+                "guest-last": (r"last cycle \d+", "last cycle 1"),
+            }[case]
+            updated, count = re.subn(pattern, sub, path.read_text(errors="replace"), count=1)
+            assert count == 1
+            path.write_text(updated)
+            data["steps"][key]["sha256"] = data["evidence"][path.name] = digest(path)
+        elif case == "missing":
             del data["evidence"]["agent.log"]
         elif case == "edited":
             (folder / "agent.log").write_text("changed")
@@ -83,11 +128,16 @@ for case in ("missing", "edited", "mode", "commit", "repeated", "failed-log", "s
             else:
                 shutil.copyfile(folder / "local-a.json", path)
             data["evidence"][path.name] = digest(path)
-        index.write_text(json.dumps(data))
+        if case != "no-reference":
+            index.write_text(json.dumps(data))
         try:
             validate(folder, current, records)
         except ValueError as error:
+            if case in ("no-reference", "reindexed"):
+                assert "original qualification" in str(error)
+            else:
+                assert "original qualification" not in str(error)
             print("PASS rejected", case, error)
         else:
             raise AssertionError(case)
-print("PASS original receipt, 25 contradictory imports rejected")
+print("PASS original receipt, 39 contradictory imports rejected")
