@@ -208,7 +208,8 @@ def validate(evidence, current, records):
                 require(re.search(r"(?m)^PASS [1-9][0-9]+ browser scenarios$", text)
                         and "virtual differential arc" in text and "PASS 16 browser scenarios" in text, "partial browser matrix")
             if key == "gateway":
-                require("PASS mobile live occupancy grid" in text and
+                require("PASS ROS teleop excluded between claim and ARM" in text and
+                        "PASS mobile live occupancy grid" in text and
                         "PASS read-only UTC synthetic DDS feedback" in text and
                         "PASS goal and Nav2 terminal feedback" in text and
                         "PASS mobile Nav2 goal x=0.55," in text and

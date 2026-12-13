@@ -31,7 +31,7 @@ bool fb_external_snapshot(fb_control_snapshot_t* control,
 /**
  * \brief           Post one command from the service, with revoke priority.
  * \param[in]       mail: Borrowed request. Timestamps are monotonic us.
- * \return          True only for a queued command or an empty transaction.
+ * \return          True only for a reserved lease or queued command.
  */
 bool fb_external_submit(const fb_mailbox_t* mail);
 

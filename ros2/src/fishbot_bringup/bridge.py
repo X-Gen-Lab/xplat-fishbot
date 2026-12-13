@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """One source per arm epoch. Receipt time is only a proxy for unstamped Twist."""
+import os
+import socket
 from math import cos, sin, isfinite
 from time import monotonic_ns, time_ns
 
@@ -74,6 +76,7 @@ def source_us(stamp):
 
 class Bridge(Node):
     virtual = False
+    reservation = None
     nav_guard = None
     nav_active = False
     heartbeat = 0
@@ -298,6 +301,19 @@ class Bridge(Node):
                 or (src == 'nav' and not self.nav_ok())):
             res.success, res.message = False, 'requires commissioned idle, fresh zero and source health'
             return res
+        if self.virtual:
+            # Atomic with CLAIM_CONTROL in the Linux adapter. Active until
+            # newer disabled feedback, even if the enable reply is delayed.
+            try:
+                self.reservation = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+                domain = int(os.environ.get('ROS_DOMAIN_ID', '0'))
+                self.reservation.bind(f'\0fishbot.sim.v1.{domain}')
+            except (OSError, ValueError):
+                if self.reservation:
+                    self.reservation.close()
+                    self.reservation = None
+                res.success, res.message = False, 'simulation domain reserved'
+                return res
         self.source = src
         self.pending = mono()
         self.request = max(self.request + 1, f.request_id + 1, self.source_now())
@@ -377,6 +393,9 @@ class Bridge(Node):
                                             f.idle_token != self.revoke_token)
             if f.state in (4, 5) or new_idle:
                 self.revoking = False
+                if self.reservation:
+                    self.reservation.close()
+                    self.reservation = None
                 self.frames.clear()
         if self.source:
             if (not self.healthy() or f.state not in (IDLE, ARMED, RUN)

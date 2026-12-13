@@ -168,6 +168,13 @@ async def exercise(peer, commands, frames, teleop, control, stale):
     await disabled('mobile-cancel', frames, cancelled_at)
     print('PASS real action cancellation, epoch', first, flush=True)
     await peer.claim()
+    for _ in range(4):
+        teleop.publish(Twist())
+        await asyncio.sleep(.012)
+    raced = await result(control.call_async(SetBool.Request(data=True)))
+    assert not raced.success and raced.message == 'simulation domain reserved', raced
+    print('PASS ROS teleop excluded between claim and ARM', flush=True)
+    await peer.send('TIME_SYNC')
     await peer.send('ARM')
     await peer.wait(lambda: peer.state.get('arm_epoch') and peer.state['state'] == 'ARMED')
     epoch = peer.state['arm_epoch']

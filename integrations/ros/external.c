@@ -9,15 +9,58 @@
 #define _POSIX_C_SOURCE 200809L
 #include "external.h"
 #include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <time.h>
+#include <unistd.h>
 
 enum { FB_EMPTY, FB_WITHDRAW, FB_PERMIT, FB_VELOCITY, FB_GOAL };
 static fb_ros_feedback_t s_frame;
 static fb_request_t s_value;
 static int s_action;
 static bool s_navigating, s_ready, s_observe, s_visible;
-static uint64_t s_quiet;
+static uint64_t s_quiet, s_cutover, s_session, s_token;
+static int s_hold = -1;
+
+/** \brief           Release a process-owned virtual domain reservation. */
+static void release(void) {
+    if (s_hold >= 0)
+        close(s_hold);
+    s_hold = -1;
+    s_cutover = 0;
+}
+
+/** \brief           One Linux namespace shared with the localhost bridge.
+ *  \details         No traffic, pathname, blocking wait or stale lock file.
+ */
+static bool reserve(void) {
+    const char* domain = getenv("ROS_DOMAIN_ID");
+    if (s_hold >= 0 || !domain || !*domain || strlen(domain) > 3 ||
+        strspn(domain, "0123456789") != strlen(domain))
+        return false;
+    int id = atoi(domain);
+    if (id < 1 || id > 101)
+        return false;
+    struct sockaddr_un addr = {.sun_family = AF_UNIX};
+    int n = snprintf(addr.sun_path + 1, sizeof addr.sun_path - 1,
+                     "fishbot.sim.v1.%d", id);
+    if (n <= 0 || (size_t)n >= sizeof addr.sun_path - 1)
+        return false;
+    s_hold = socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    if (s_hold < 0)
+        return false;
+    socklen_t len = (socklen_t)(offsetof(struct sockaddr_un, sun_path) + 1 + n);
+    if (bind(s_hold, (struct sockaddr*)&addr, len)) {
+        release();
+        return false;
+    }
+    s_session = s_frame.session_id;
+    s_token = s_frame.idle_token;
+    return true;
+}
 
 /** \brief           DDS simulation, Python and this port use the same clock. */
 static uint64_t clock_us(void) {
@@ -33,6 +76,7 @@ static bool recent(uint64_t sample, uint64_t now, uint32_t budget) {
 }
 
 void fb_external_open(bool observe) {
+    release();
     s_observe = observe;
     s_visible = s_navigating = s_ready = false;
     s_frame = (fb_ros_feedback_t){0};
@@ -65,6 +109,12 @@ bool fb_external_feedback(const fb_ros_feedback_t* sample, size_t size) {
              sample->sample_us - s_frame.sample_us >= 50000 ||
              memcmp(sample->counts, s_frame.counts, sizeof sample->counts))
         s_quiet = sample->sample_us;
+    if (s_cutover && !s_navigating && sample->sample_us > s_cutover &&
+        sample->disabled && !sample->arm_epoch &&
+        (sample->state == FB_STOP || sample->state == FB_FAULT ||
+         (sample->state == FB_IDLE &&
+          (sample->session_id != s_session || sample->idle_token != s_token))))
+        release();
     s_frame = *sample;
     s_visible = true;
     return true;
@@ -130,11 +180,19 @@ bool fb_external_submit(const fb_mailbox_t* mail) {
     if (s_observe)
         return false;
     if (mail->revoke || mail->emergency) {
+        if (s_hold >= 0 && !s_cutover)
+            s_cutover = clock_us();
         s_action = FB_WITHDRAW;
         return true;
     }
     if (!mail->has_enable && !mail->has_drive)
-        return true;
+        return s_action == FB_EMPTY && s_visible && s_frame.commissioned &&
+               s_frame.session_id == mail->session && !s_navigating &&
+               s_frame.state == FB_IDLE && s_frame.disabled &&
+               s_frame.idle_token &&
+               recent(s_frame.sample_us, clock_us(), 150000) && reserve();
+    if (s_hold < 0 || s_cutover || s_session != mail->session)
+        return false;
     const fb_request_t* r = mail->has_enable ? &mail->enable : &mail->drive;
     uint64_t now = clock_us();
     if (s_navigating || (mail->has_enable && mail->has_drive) ||
@@ -161,7 +219,8 @@ bool fb_external_navigate(bool cancel, double x, double y, double yaw,
         return true;
     }
     uint64_t now = clock_us();
-    if (!recent(issued, now, 150000) || s_navigating || !s_ready ||
+    if (s_hold < 0 || s_cutover || s_session != s_frame.session_id ||
+        !recent(issued, now, 150000) || s_navigating || !s_ready ||
         s_action != FB_EMPTY || !isfinite(x) || !isfinite(y) ||
         !isfinite(yaw) || !s_frame.commissioned ||
         !recent(s_frame.sample_us, now, 150000) || s_frame.state != FB_IDLE ||

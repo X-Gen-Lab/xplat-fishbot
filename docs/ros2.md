@@ -198,6 +198,11 @@ ARMED 反馈。取消后必须等旧动作终止、下游规划速度停止、�
 
 ### 控制来源和时钟
 
+- 虚拟图只支持同一 Linux 网络命名空间、同一 ROS 域。网关 CLAIM 和桥的普通
+  enable 先独占一个域内的抽象 Unix 套接字名称 fishbot.sim.v1.域号。
+  它不传输数据，绑定即互斥，进程退出后由内核回收。撤销等待新禁能反馈，
+  导航另等动作清理。多网关不能同时获得控制租约。域外访问或跨机共享不在合同内。
+  这项互斥不赋予底盘运动许可，不替代生产控制器的序号、代次和时效检查。
 - [C 适配器](../integrations/ros/external.c)与[rclpy 客户端](../integrations/ros/gateway.py)
   共用一个串行通信线程和单槽，撤销优先。同一 `Feedback.msg` 经
   [生成器](../integrations/ros/fields.py)生成本机 ABI，启动时按安装后的
