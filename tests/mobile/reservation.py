@@ -70,14 +70,21 @@ def verify():
             for peer in (a, b):
                 peer.feed(8, 43, now())
             assert a.request("RELEASE", lease=first)["type"] == "ACK"
-            a.feed(9, 43, now())
-            assert b.request("CLAIM_CONTROL")["code"] == "BUSY"
-            a.feed(10, 0, now())
-            assert b.request("CLAIM_CONTROL")["code"] == "BUSY"
-            for cycle in range(11, 23):
+            for cycle in range(9, 19):
                 time.sleep(.02)
                 for peer in (a, b):
-                    peer.feed(cycle, 44, now())
+                    peer.feed(cycle, 43, now())
+            assert b.request("CLAIM_CONTROL")["code"] == "BUSY"
+            # The old token must not donate its quiet time to the first new one.
+            for peer in (a, b):
+                peer.feed(19, 44, now())
+            assert b.request("CLAIM_CONTROL")["code"] == "BUSY"
+            a.feed(20, 0, now())
+            assert b.request("CLAIM_CONTROL")["code"] == "BUSY"
+            for cycle in range(21, 33):
+                time.sleep(.02)
+                for peer in (a, b):
+                    peer.feed(cycle, 45, now())
             assert b.request("CLAIM_CONTROL")["type"] == "ACK"
             assert a.request("CLAIM_CONTROL")["code"] == "BUSY"
         finally:

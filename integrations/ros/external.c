@@ -101,6 +101,10 @@ bool fb_external_feedback(const fb_ros_feedback_t* sample, size_t size) {
         return false;
     bool quiet = sample->state == FB_IDLE && sample->disabled &&
                  sample->idle_token && sample->odom_valid && !sample->faults;
+    /* Old IDLE frames may keep arriving while the revoke is in flight. */
+    if (s_cutover && sample->session_id == s_session &&
+        sample->idle_token == s_token)
+        quiet = false;
     for (unsigned i = 0; i < 4; ++i)
         quiet = quiet && sample->wheel[i] == 0.;
     if (!quiet)
