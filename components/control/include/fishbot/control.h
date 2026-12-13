@@ -50,7 +50,9 @@ typedef struct {
         channel_mask; /* 1 for the isolated M1 fixture or 15 for the chassis */
     bool commissioned;
     bool local_manual; /* Boot authority for the local mobile producer only. */
-    double deadband;   /* zero unless supported by actuator evidence */
+    /* Optional local speed feedforward. All zero disables it. */
+    double ff_offset, ff_blend_mps, ff_quadratic;
+    double deadband; /* zero unless supported by actuator evidence */
     double min_gain_mps, min_tau_s,
         max_tau_s; /* optional drive response envelope */
 } fb_calibration_t;
@@ -119,7 +121,6 @@ typedef struct {
     int direction[4];
     uint32_t quiet_us[4], reversing_us[4];
     unsigned failed_wheel, write_mask;
-    unsigned launch_mask;
     fb_stall_t stall;
     double measured[4], integral[4], duty[4];
     fb_planar_t pose, twist, cmd;

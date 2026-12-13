@@ -78,7 +78,11 @@ void fb_test_log(const char* tag, const char* format, ...) {
     }
 }
 
+#if defined(FISHBOT_MOBILE) && !defined(FISHBOT_ROS)
+bool fb_drive_open_mobile(void) {
+#else
 bool fb_drive_open(void) {
+#endif
     assert(!s_opens);
     ++s_opens;
     return !fail("drive") && !fail("close");

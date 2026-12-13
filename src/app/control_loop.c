@@ -203,6 +203,13 @@ static void control_loop(void* arg) {
         }
         if (local.local_manual) {
             local.channel_mask = 15;
+            local.kp = FB_MANUAL_KP;
+            local.ki = FB_MANUAL_KI;
+            local.limits.accel_mps2 = local.limits.decel_mps2 = FB_MANUAL_ACCEL;
+            local.limits.jerk_mps3 = FB_MANUAL_JERK;
+            local.ff_offset = FB_MANUAL_OFFSET;
+            local.ff_blend_mps = FB_MANUAL_BLEND_MPS;
+            local.ff_quadratic = FB_MANUAL_QUADRATIC;
             fb_control_init(c, &local);
         }
     }

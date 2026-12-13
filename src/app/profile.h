@@ -15,6 +15,14 @@ static_assert(FB_PERIOD_US == 10000, "control period");
 typedef char fb_period_check_t[FB_PERIOD_US == 10000 ? 1 : -1];
 #endif
 
+#define FB_MANUAL_ACCEL     (2.0)
+#define FB_MANUAL_JERK      (100)
+#define FB_MANUAL_KP        (2.4)
+#define FB_MANUAL_KI        (6.8)
+#define FB_MANUAL_OFFSET    (0.222)
+#define FB_MANUAL_BLEND_MPS (0.02)
+#define FB_MANUAL_QUADRATIC (5.4)
+
 static const fb_wheel_map_t s_board_mapping = {.socket_of_wheel = {0, 1, 2, 3},
                                                .verified = false};
 

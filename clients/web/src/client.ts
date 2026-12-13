@@ -46,6 +46,7 @@ export class Robot {
     private requestedDuty?: number;
     private leaving = false;
     private lastDrive = 0;
+    private sentMotion = false;
     private held = false;
     intent: Vector = [0, 0, 0];
 
@@ -295,6 +296,7 @@ export class Robot {
     }
     private clearInputs() {
         this.held = false;
+        this.sentMotion = false;
         this.intent = [0, 0, 0];
         this.resetInputs();
     }
@@ -345,6 +347,7 @@ export class Robot {
             return;
         }
         const [vx,vy,wz] = this.intent;
+        this.sentMotion = !!(vx || vy || wz);
         this.send('DRIVE', {lease:this.lease, ticket:this.ticket, arm_epoch:this.epoch,
                             seq:++this.sequence, vx, vy, wz});
         this.lastDrive = now();
@@ -369,7 +372,12 @@ export class Robot {
         if (this.enabled) {
             if ((!this.held && t - this.armedAt >= 5000) || t - this.lastDrive >= 105)
                 this.release();
-            else if (t - this.lastDrive >= 48) this.drive();
+            else if (t - this.lastDrive >= 48 ||
+                (this.localPair && !this.sentMotion && this.held &&
+                 this.intent.some(v => v !== 0) && !this.socket.bufferedAmount)) {
+                // Send the first nonzero vector as soon as the previous ACK allows.
+                this.drive();
+            }
         }
         const interval = !this.lease || this.epoch ? 1000 : this.navigating ? 75 : 30;
         const refreshROS = this.enabled && this.info.mode === 'ros' && this.lastSync < this.lastDrive

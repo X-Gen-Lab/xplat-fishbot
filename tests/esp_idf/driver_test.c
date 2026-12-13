@@ -14,7 +14,7 @@
 #include <stdio.h>
 
 static int s_handles[40], s_count, s_calls, s_fail;
-static unsigned s_ticks;
+static unsigned s_ticks, s_delays, s_hz = 20000;
 static int* s_active;
 
 /** \brief           Fail one selected SDK call. */
@@ -24,6 +24,15 @@ static int test(void) {
 int mock_pin(int gpio, int level) {
     assert(gpio > 0 && level >= 0);
     return test();
+}
+void esp_rom_delay_us(unsigned us) {
+    assert(us == 2000000u / s_hz);
+    ++s_delays;
+}
+int mcpwm_new_timer(const mcpwm_timer_config_t* cfg, int** out) {
+    assert(cfg->period_ticks == 500);
+    assert((unsigned)cfg->resolution_hz == s_hz * 500);
+    return allocate(cfg, out);
 }
 int allocate(const void* cfg, int** out) {
     assert(cfg && out && !*out && s_count < 40);
@@ -95,6 +104,14 @@ int main(void) {
     s_fail = 0;
     assert(fb_drive_close() && !s_count);
     int close_calls = s_calls;
+    assert(s_delays == 2);
+    s_hz = 1000;
+    assert(fb_drive_open_mobile() && !fb_drive_open());
+    assert(fb_drive_write(NULL, 0, .5) && s_ticks == 250);
+    assert(fb_drive_write(NULL, 1, -.502) && s_ticks == 251);
+    assert(fb_drive_close() && !s_count);
+    assert(s_delays == 4);
+    s_hz = 20000;
     for (int n = 1; n <= init_calls; ++n) {
         s_calls = 0;
         s_fail = n;

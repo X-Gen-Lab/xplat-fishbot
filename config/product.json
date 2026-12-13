@@ -26,6 +26,15 @@
     "max_duty": 1.0,
     "max_feedback_mps": 1.5
   },
+  "manual_response": {
+    "accel_mps2": 2.0,
+    "jerk_mps3": 100,
+    "kp": 2.4,
+    "ki": 6.8,
+    "offset": 0.222,
+    "blend_mps": 0.02,
+    "quadratic": 5.4
+  },
   "simulation": {
     "radius_m": 0.024,
     "motor_reduction": 45,

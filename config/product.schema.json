@@ -3,7 +3,7 @@
   "title": "FishBot V4 static inputs in SI units",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema", "mode", "chassis", "period_us", "calibration", "control", "simulation"],
+  "required": ["schema", "mode", "chassis", "period_us", "calibration", "control", "manual_response", "simulation"],
   "properties": {
     "schema": {"const": 1},
     "mode": {"enum": ["observe", "fixture", "chassis"]},
@@ -40,6 +40,20 @@
         "default_duty": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
         "max_duty": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
         "max_feedback_mps": {"$ref": "#/definitions/speed"}
+      }
+    },
+    "manual_response": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["accel_mps2", "jerk_mps3", "kp", "ki", "offset", "blend_mps", "quadratic"],
+      "properties": {
+        "accel_mps2": {"$ref": "#/definitions/speed"},
+        "jerk_mps3": {"type": "number", "minimum": 0.01, "maximum": 20000},
+        "kp": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 100},
+        "ki": {"type": "number", "minimum": 0, "exclusiveMaximum": 1000},
+        "offset": {"type": "number", "minimum": 0, "exclusiveMaximum": 1},
+        "blend_mps": {"$ref": "#/definitions/speed"},
+        "quadratic": {"type": "number", "minimum": 0}
       }
     },
     "simulation": {

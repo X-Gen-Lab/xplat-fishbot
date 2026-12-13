@@ -50,7 +50,11 @@ void fb_app_run(void) {
         return;
     }
     s_entered = true;
+#if defined(FISHBOT_MOBILE) && !defined(FISHBOT_ROS)
+    bool drive = fb_drive_open_mobile();
+#else
     bool drive = fb_drive_open();
+#endif
     fb_control_boot(drive ? FB_DRIVE_READY : FB_DRIVE_FAILED);
     if (!drive) {
         bool closed = fb_drive_close();

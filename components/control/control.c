@@ -37,6 +37,12 @@ static double fallback(const fb_calibration_t* g) {
 /** \brief           Validate geometry, polarity and closed-loop limits. */
 static bool configured(const fb_calibration_t* g) {
     double speeds[4];
+    double peak = g->g.max_mps;
+    if ((g->ff_offset || g->ff_blend_mps || g->ff_quadratic) &&
+        !(g->local_manual && g->ff_offset >= 0 && g->ff_quadratic >= 0 &&
+          g->ff_blend_mps > 0 && g->ff_blend_mps <= peak &&
+          g->ff_offset + g->ff_quadratic * peak * peak <= g->max_duty))
+        return false;
     if (g->imu_axis < -3 || g->imu_axis > 3 ||
         !(fabs(g->gyro_bias_radps) <= 1) ||
         !fb_motion_targets(&g->g, (fb_planar_t){0}, 0, 0, 1, speeds) ||
@@ -88,7 +94,6 @@ static void halt(fb_controller_t* c, fb_drive_reason_t reason, uint64_t now,
         }
     }
     c->arm_epoch = c->idle_token = c->deadline = 0;
-    c->launch_mask = 0;
     c->duty_limit = fallback(&c->cfg);
     c->cmd = (fb_planar_t){0};
     memset(c->target, 0, sizeof c->target);
@@ -137,10 +142,8 @@ static bool observe(fb_controller_t* c, const fb_feedback_t* s, uint32_t dt) {
             continue;
         }
         delta[i] = (int32_t)n * c->cfg.encoder_sign[i];
-        if (n != 0) {
+        if (n != 0)
             quiet = false;
-            c->launch_mask &= ~(1u << i);
-        }
         /* No part of the sample spanning the zero write is evidence.
          * A changed count moves the baseline to the end of this sample. */
         if (c->duty[i])
@@ -219,7 +222,6 @@ static void supervise(fb_controller_t* c, const fb_mailbox_t* m, uint64_t now,
                 return;
             }
             c->duty_limit = limit;
-            c->launch_mask = c->cfg.local_manual ? 15u : 0u;
             c->request_id = r->seq;
             c->idle_token = 0;
             c->arm_epoch = ++c->generation;
@@ -250,6 +252,15 @@ static void supervise(fb_controller_t* c, const fb_mailbox_t* m, uint64_t now,
     }
 }
 
+/** \brief           Continuous through zero and symmetric about rest. */
+static double feedforward(const fb_calibration_t* g, double speed) {
+    if (!g->ff_blend_mps || !speed)
+        return 0;
+    double blend = fmin(1., fabs(speed) / g->ff_blend_mps);
+    return copysign(g->ff_offset * blend + g->ff_quadratic * speed * speed,
+                    speed);
+}
+
 bool fb_control_retune(fb_controller_t* c, double kp, double ki) {
     if (c->state == FB_FAULT || !(kp > 0 && kp < 100 && ki >= 0 && ki < 1000))
         return false;
@@ -260,6 +271,7 @@ bool fb_control_retune(fb_controller_t* c, double kp, double ki) {
         if (c->state == FB_RUN && (c->cfg.channel_mask & (1u << i)) &&
             c->target[i] != 0 && !c->reversing_us[i]) {
             next[i] = c->duty[i] * c->cfg.motor_sign[i] -
+                      feedforward(&c->cfg, c->target[i]) -
                       kp * (c->target[i] - c->measured[i]);
             if (!(fabs(next[i]) <= c->duty_limit))
                 return false;
@@ -331,34 +343,13 @@ static void progress(fb_controller_t* c, int i, uint64_t now) {
     }
 }
 
-/** \brief           Ramp only during the first motion from rest. An encoder
- *                  edge in either direction retires assistance for this arm.
- *                  Do not raise PI output on release or an opposing request.
- */
-static void launch(const fb_controller_t* c, int i, double request, uint32_t dt,
-                   double* duty) {
-    if (!(c->launch_mask & (1u << i)) ||
-        request * (*duty * c->cfg.motor_sign[i]) <= 0)
-        return;
-    double scale = fmin(1., fabs(request) / .03);
-    double rise = 1.25e-6;
-    double floor = fmin(.25 * scale, c->stall_us[i] * rise);
-    floor = fmin(floor, fabs(c->duty[i]) + dt * rise);
-    floor = fmin(floor, c->duty_limit);
-    if (fabs(*duty) < floor)
-        *duty = copysign(floor, *duty);
-}
-
 /** \brief           Stage PI state until every channel commits. */
 static bool compute(fb_controller_t* c, uint32_t dt, uint64_t now,
                     double target[4], double integral[4], double duty[4]) {
     const fb_calibration_t* g = &c->cfg;
     for (int i = 0; i < 4; ++i)
         progress(c, i, now);
-    double request[4] = {0};
-    if ((c->launch_mask &&
-         !fb_motion_targets(&g->g, c->cmd, 0, 0, 1, request)) ||
-        !fb_plan_step(&c->planner, &g->g, &g->limits, c->cmd, target)) {
+    if (!fb_plan_step(&c->planner, &g->g, &g->limits, c->cmd, target)) {
         halt(c, FB_BAD_COMMAND, now, false);
         return false;
     }
@@ -390,7 +381,8 @@ static bool compute(fb_controller_t* c, uint32_t dt, uint64_t now,
         }
         c->reversing_us[i] = 0;
         double e = target[i] - c->measured[i];
-        double p = g->kp * e;
+        /* Include feedforward in both saturation and anti-windup. */
+        double p = feedforward(g, target[i]) + g->kp * e;
         double next = c->integral[i] + g->ki * e * (dt * 1e-6);
         if (!isfinite(p + next)) {
             halt(c, FB_BAD_MATH, now, true);
@@ -411,8 +403,6 @@ static bool compute(fb_controller_t* c, uint32_t dt, uint64_t now,
                 integral[i] * sign < 0)
                 integral[i] = 0;
         }
-        if (c->launch_mask)
-            launch(c, i, request[i], dt, &duty[i]);
         /* The next shutdown can complete as late as the next release
          * plus one transaction. Work with differences, even near wrap. */
         uint64_t reserve = 2 * FB_PERIOD_US - (now - c->prev_release);

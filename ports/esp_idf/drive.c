@@ -33,6 +33,7 @@ typedef struct {
 } fb_wheel_t;
 typedef struct {
     mcpwm_timer_handle_t timer;
+    unsigned drain_us;
     bool enabled, running;
 } fb_group_t;
 static fb_wheel_t s_wheels[4];
@@ -150,7 +151,8 @@ static bool all_low(void) {
     return ok;
 }
 
-bool fb_drive_open(void) {
+/** \brief           Keep the same comparator quantum at both carriers. */
+static bool open_at(unsigned hz) {
     if (s_live || s_isolated)
         return false;
     if (!all_low())
@@ -158,9 +160,10 @@ bool fb_drive_open(void) {
     for (int i = 0; i < 2; ++i) {
         mcpwm_timer_config_t t = {.group_id = i,
                                   .clk_src = MCPWM_TIMER_CLK_SRC_DEFAULT,
-                                  .resolution_hz = 10000000,
+                                  .resolution_hz = FB_PWM_PERIOD * hz,
                                   .count_mode = MCPWM_TIMER_COUNT_MODE_UP,
                                   .period_ticks = FB_PWM_PERIOD};
+        s_groups[i].drain_us = 2000000u / hz;
         FB_CHECK(mcpwm_new_timer(&t, &s_groups[i].timer));
     }
     for (int i = 0; i < 4; ++i)
@@ -189,6 +192,14 @@ fail:
     return false;
 }
 
+bool fb_drive_open(void) {
+    return open_at(20000);
+}
+
+bool fb_drive_open_mobile(void) {
+    return open_at(1000);
+}
+
 bool fb_drive_close(void) {
     s_live = false;
     s_isolated = true;
@@ -200,7 +211,8 @@ bool fb_drive_close(void) {
         fb_group_t* g = &s_groups[i];
         if (g->running) {
             FB_CHECK(mcpwm_timer_start_stop(g->timer, MCPWM_TIMER_STOP_EMPTY));
-            esp_rom_delay_us(100);
+            /* Allow two periods to reach EMPTY after forcing both pins low. */
+            esp_rom_delay_us(g->drain_us);
             g->running = false;
         }
         if (g->enabled) {

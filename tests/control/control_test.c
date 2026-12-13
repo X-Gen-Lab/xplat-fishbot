@@ -783,6 +783,9 @@ static void manual_stall(void) {
     step(&r);
     assert(r.c.disabled && !r.writes && !r.c.arm_epoch && !r.c.faults);
     manual_start(&r, 17);
+    r.c.cfg.ff_offset = .2;
+    r.c.cfg.ff_blend_mps = .02;
+    r.c.cfg.ff_quadratic = 1;
     for (unsigned k = 0; k < 250; ++k) {
         send(&r, .03);
         step(&r);
@@ -792,16 +795,57 @@ static void manual_stall(void) {
     ++r.f.count[0];
     send(&r, .03);
     step(&r);
-    assert(!(r.c.launch_mask & 1) && fabs(r.c.duty[0]) < .06 &&
-           fabs(r.c.duty[1]) == .17);
-    puts("PASS manual 250/251 ticks, exact 2s, independent reset, launch cap "
-         "and power loss");
+    assert(fabs(r.c.duty[0]) == .17 && fabs(r.c.duty[1]) == .17);
+    puts("PASS manual 250/251 ticks, exact 2s, independent reset, "
+         "feedforward cap and power loss");
+}
+
+/** \brief           Symmetric compensation, no jump at zero or retune. */
+static void feedforward_test(void) {
+    fb_rig_t r;
+    for (int sign = -1; sign <= 1; sign += 2) {
+        manual_start(&r, 100);
+        r.c.cfg.ff_offset = .2;
+        r.c.cfg.ff_blend_mps = .02;
+        r.c.cfg.ff_quadratic = 1.;
+        send(&r, sign * .001);
+        step(&r);
+        assert(fabs(r.c.duty[1] - sign * .012001) < 1e-10);
+        send(&r, sign * .08);
+        step(&r);
+        double before = r.c.duty[1];
+        assert(fabs(before - sign * .3664) < 1e-10);
+        assert(fb_control_retune(&r.c, 1.5, 0));
+        send(&r, sign * .08);
+        step(&r);
+        assert(fabs(before - r.c.duty[1]) < 1e-10);
+        send(&r, 0);
+        step(&r);
+        assert(!r.c.duty[1] && !r.c.integral[1]);
+        r.m.revoke = true;
+        step(&r);
+        assert(r.c.disabled && !r.c.arm_epoch);
+    }
+    fb_calibration_t cfg = s_standard;
+    cfg.ff_offset = .1;
+    cfg.ff_blend_mps = .01;
+    fb_control_init(&r.c, &cfg);
+    assert(r.c.reason == FB_BAD_CONFIG);
+    cfg = r.c.cfg;
+    cfg.g.type = FB_MECANUM_X;
+    cfg.commissioned = false;
+    cfg.local_manual = true;
+    cfg.ff_quadratic = 100;
+    fb_control_init(&r.c, &cfg);
+    assert(r.c.reason == FB_BAD_CONFIG);
+    puts("PASS continuous manual feedforward, retune, zero and profile guard");
 }
 
 /** \brief           Exercise command age, output gates and feedback limits. */
 int main(void) {
     local_manual();
     manual_stall();
+    feedforward_test();
     stall_budget();
     shutdown_history();
     quiet_feedback();

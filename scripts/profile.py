@@ -52,6 +52,14 @@ def render(doc, pins):
     n = (ai * (2000000 // doc["period_us"]) + ji - 1) // ji
     require(1 <= n <= 32, "jerk bound requires too much history")
 
+    manual = doc["manual_response"]
+    wheel = control["wheel_mps"]
+    require(manual["blend_mps"] <= wheel and
+            manual["offset"] + manual["quadratic"] * wheel * wheel <= control["max_duty"],
+            "manual feedforward exceeds wheel envelope")
+    require(manual["accel_mps2"] * 200 <= manual["jerk_mps3"] * 32,
+            "manual jerk bound requires too much history")
+
     def vector(items):
         return "{" + ", ".join(map(str, items)) + "}"
 
@@ -76,6 +84,14 @@ static_assert(FB_PERIOD_US == {doc['period_us']}, "control period");
 #else
 typedef char fb_period_check_t[FB_PERIOD_US == {doc['period_us']} ? 1 : -1];
 #endif
+
+#define FB_MANUAL_ACCEL     ({manual['accel_mps2']})
+#define FB_MANUAL_JERK      ({manual['jerk_mps3']})
+#define FB_MANUAL_KP        ({manual['kp']})
+#define FB_MANUAL_KI        ({manual['ki']})
+#define FB_MANUAL_OFFSET    ({manual['offset']})
+#define FB_MANUAL_BLEND_MPS ({manual['blend_mps']})
+#define FB_MANUAL_QUADRATIC ({manual['quadratic']})
 
 static const fb_wheel_map_t s_board_mapping = {{.socket_of_wheel = {{0, 1, 2, 3}},
                                                .verified = false}};

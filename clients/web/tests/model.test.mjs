@@ -96,3 +96,49 @@ test('rotated occupancy grid round trip and bounds', () => {
     const p = toPixel(grid, ...toMap(grid, .25, .75));
     assert.ok(Math.abs(p[0]-.75)<1e-10 && Math.abs(p[1]-1.5)<1e-10);
 });
+
+test('first manual movement follows the zero ACK without another timer, never queues', () => {
+    const oldDocument = globalThis.document;
+    const oldLocation = globalThis.location;
+    const oldPerformance = globalThis.performance;
+    try {
+        globalThis.document = {hidden:false};
+        globalThis.location = {protocol:'http:', host:'192.168.4.1'};
+        let t = 500;
+        globalThis.performance = {now:()=>t};
+        const sent = [];
+        const bot = Object.assign(Object.create(Robot.prototype), {
+            socket:{bufferedAmount:0}, session:1, lease:2, epoch:3, sequence:0,
+            ticket:555, ticketAt:t, lastFrame:t, lastSync:t, lastDrive:t, armedAt:t,
+            requestedDuty:80, pending:new Map([[1,{op:'DRIVE',sent:t}]]),
+            intent:[0,0,0], held:false, sentMotion:false,
+            feedback:{fresh:true,manual:true,mine:true,lease:2,arm_epoch:3,owner:'MOBILE_WIFI',
+                state:'RUN',commissioned:false,supply_ready:true,faults:0,duty_limit_pct:80},
+            info:{authenticated:true,manual:true,motion:true,commissioned:false,mode:'mobile',
+                network:'SoftAP',auth_required:true,mecanum:true,simulated:false,
+                navigation:false,configurable:false},
+            update(){},log(){},resetInputs(){},send(op,m){sent.push([op,m.vx]);}
+        });
+        t+=1;
+        bot.move([0,0,0]);
+        bot.move([.08,0,0]);
+        bot.move([.09,0,0]);
+        assert.equal(sent.length,0);
+        t+=2;
+        bot.receive({v:1,id:1,op:'DRIVE',type:'ACK',session:1});
+        assert.deepEqual(sent,[['DRIVE',.09]]);
+        bot.move([.10,0,0]);
+        assert.equal(sent.length,1);
+        t+=48;
+        bot.tick();
+        assert.deepEqual(sent.at(-1),['DRIVE',.10]);
+        bot.release();
+        bot.move([.16,0,0]);
+        assert.equal(sent.length,3);
+        assert.equal(sent.at(-1)[0],'RELEASE');
+    } finally {
+        globalThis.document = oldDocument;
+        globalThis.location = oldLocation;
+        globalThis.performance = oldPerformance;
+    }
+});
