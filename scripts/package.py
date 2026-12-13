@@ -2,6 +2,7 @@
 import argparse
 from datetime import datetime, timezone
 from hashlib import sha256
+import math
 import re
 import json
 from pathlib import Path
@@ -51,6 +52,42 @@ def checked_record(mode, current):
     return record
 
 
+def check_sil(path, cases, log):
+    report = json_file(path)
+    host, results = report["host"], report["results"]
+    require(set(results) == set(cases["cases"]) and
+            host["steps"] == cases["steps"] * len(cases["cases"]) and
+            0 <= host["deadline_misses"] <= host["steps"] and
+            0 < host["p50_ns"] <= host["p95_ns"] <= host["p99_ns"] <= host["p100_ns"] and
+            host["elapsed_s"] > 0 and host["simulated_seconds_per_second"] > 0 and
+            f"Host ASan/UBSan step + plant {host}" in log, "incomplete SIL observations")
+    for name, result in results.items():
+        metrics = {"wheel_mae_mps", "peak_position_error_m", "peak_yaw_error_rad"}
+        if name == "straight":
+            metrics.update(("encoder_mae_mps", "settling_s", "overshoot_mps", "steady_mae_mps"))
+        require(isinstance(result, dict) and set(result) == metrics | {"timeline", "sha256"} and
+                all(type(result[k]) in (int, float) and math.isfinite(result[k]) and result[k] >= 0
+                    for k in metrics) and re.fullmatch("[a-f0-9]{64}", result["sha256"]) and
+                result["timeline"] and f"PASS SIL {name} {result['timeline']}" in log,
+                f"invalid SIL observation: {name}")
+
+
+def check_ros(path, log):
+    rows = path.read_text().splitlines()
+    require(rows and rows[0] == "name\tversion\tpackage_xml_sha256", "invalid ROS manifest")
+    versions = {}
+    for row in rows[1:]:
+        fields = row.split("\t")
+        require(len(fields) == 3 and fields[0] and fields[0] not in versions and
+                fields[1].strip() and fields[1] != "None" and re.fullmatch("[a-f0-9]{64}", fields[2]),
+                "invalid or duplicate ROS package")
+        versions[fields[0]] = fields[1]
+    lines = set(log.splitlines())
+    for name in ("fishbot_interfaces", "fishbot_bringup", "slam_toolbox", "nav2_bringup",
+                 "rclpy", "rclcpp", "rosidl_default_generators", "rmw_fastrtps_cpp", "robot_state_publisher"):
+        require(name in versions and f"{name} {versions[name]}" in lines, f"wrong ROS runtime: {name}")
+
+
 def validate(evidence, current, records):
     """Check internal consistency of a local run. This is not a signature."""
     receipt = json_file(evidence / "checks.json")
@@ -96,11 +133,20 @@ def validate(evidence, current, records):
             if key == "agent":
                 require("PASS Humble DDS via XRCE Agent, two synchronized sessions" in text,
                         "missing agent observation")
+            if key in ("sil", "ros"):
+                name = "sil-report.json" if key == "sil" else "ros-packages.tsv"
+                require(step.get("outputs") == {name: hashes[name]} and
+                        f"PASS {name} {hashes[name]}" in text.splitlines(), f"unbound output: {name}")
             if key == "ros":
+                check_ros(evidence / name, text)
+                require("process has died" not in text and "Traceback (most recent call last)" not in text,
+                        "failed ROS child")
                 require("PASS DDS signed pivot" in text and "PASS Nav2 NavigateToPose" in text,
                         "missing DDS or navigation result")
             if key == "sil":
-                require("PASS shaft speed 0.012" in text, "missing low-speed regression")
+                check_sil(evidence / name, cases, text)
+                require("PASS shaft speed 0.012" in text and "PASS sustained load 18" in text and
+                        text.rstrip().endswith(f"PASS {name} {hashes[name]}"), "missing low-speed regression")
             if key in ("host", "sil"):
                 require(cmd[:3] == ["bash", script, key], f"wrong gate: {key}")
             if key.endswith("-qemu"):
@@ -122,13 +168,6 @@ def validate(evidence, current, records):
                 {k: v for k, v in r.items() if k != "seconds"} ==
                 {k: v for k, v in records[mode].items() if k != "seconds"},
                 f"wrong checkout, build or mode: {key}")
-    report = json_file(evidence / "sil-report.json")
-    require(set(report["results"]) == set(cases["cases"]) and
-            report["host"]["steps"] == cases["steps"] * len(cases["cases"]),
-            "incomplete SIL results")
-    packages = {row.split("\t")[0] for row in (evidence / "ros-packages.tsv").read_text().splitlines()}
-    require({"fishbot_interfaces", "fishbot_bringup", "slam_toolbox", "nav2_bringup"} <= packages,
-            "missing ROS runtime")
     return hashes
 
 

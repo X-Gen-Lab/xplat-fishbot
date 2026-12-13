@@ -75,8 +75,10 @@ def qualify(out, selected):
               "ros", os.environ.get("FISHBOT_ROS_ENV", ""), out / "ros", env=env)
         execute(first, evidence / "agent.log", "bash", "scripts/agent_check.sh", out / "agent",
               Path(os.environ["FISHBOT_AGENT_PREFIX"]).resolve(), Path(os.environ["CACHE"]).resolve())
-        shutil.copyfile(out / "ros/ros-packages.tsv", evidence / "ros-packages.tsv")
-        shutil.copyfile(out / "traces/report.json", evidence / "sil-report.json")
+        for key, name, path in (("ros", "ros-packages.tsv", out / "ros/ros-packages.tsv"),
+                                ("sil", "sil-report.json", out / "traces/report.json")):
+            steps[key]["outputs"] = {name: digest(path)}
+            shutil.copyfile(path, evidence / name)
     require(source() == current and all(not output("git", "-C", p, "status", "--porcelain")
                                         for p in roots), "qualification input drift")
     summary = {"commit": commit, "images": images, "steps": steps,

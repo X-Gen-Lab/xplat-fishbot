@@ -14,7 +14,8 @@ original = Path(sys.argv[1])
 records = {mode: json_file(BUILD / mode / RECORD) for mode in MODES}
 current = source()
 validate(original, current, records)
-for case in ("missing", "edited", "mode", "commit", "repeated", "failed-log", "skipped", "exit", "id"):
+for case in ("missing", "edited", "mode", "commit", "repeated", "failed-log", "skipped", "exit", "id",
+             "sil-substitute", "ros-substitute", "sil-empty", "ros-empty", "child-error"):
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp) / "receipt"
         shutil.copytree(original, folder)
@@ -32,7 +33,25 @@ for case in ("missing", "edited", "mode", "commit", "repeated", "failed-log", "s
         elif case == "id":
             data["steps"]["ros"]["id"] = data["steps"]["host"]["id"]
         else:
-            if case == "failed-log":
+            if case.startswith(("sil-", "ros-")):
+                key = case.split("-")[0]
+                path = folder / ("sil-report.json" if key == "sil" else "ros-packages.tsv")
+                if key == "sil":
+                    report = json_file(path)
+                    report["results"]["straight"] = {}
+                    path.write_text(json.dumps(report))
+                else:
+                    path.write_text("\n".join(row.split("\t")[0] for row in path.read_text().splitlines()))
+                if case.endswith("-empty"):
+                    log = folder / (key + ".log")
+                    log.write_text(log.read_text().replace(data["evidence"][path.name], digest(path)))
+                    data["steps"][key]["outputs"][path.name] = digest(path)
+                    data["steps"][key]["sha256"] = data["evidence"][log.name] = digest(log)
+            elif case == "child-error":
+                path = folder / "ros.log"
+                path.write_text("[ERROR] [bridge]: process has died [exit code 1]\n" + path.read_text())
+                data["steps"]["ros"]["sha256"] = digest(path)
+            elif case == "failed-log":
                 path = folder / "ros.log"
                 path.write_text("FAILED: ROS\n")
                 data["steps"]["ros"]["sha256"] = digest(path)
@@ -52,4 +71,4 @@ for case in ("missing", "edited", "mode", "commit", "repeated", "failed-log", "s
             print("PASS rejected", case, error)
         else:
             raise AssertionError(case)
-print("PASS original receipt, nine contradictory imports rejected")
+print("PASS original receipt, 14 contradictory imports rejected")

@@ -10,3 +10,4 @@ mkdir -p "$out"
 python3 -B scripts/check_reference.py
 python3 -B simulation/run.py "$out"
 python3 -B tests/low_speed.py "$out"
+echo "PASS sil-report.json $(sha256sum < "$out/report.json" | cut -d' ' -f1)"
