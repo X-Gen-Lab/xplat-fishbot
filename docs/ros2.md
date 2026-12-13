@@ -9,7 +9,8 @@
 ## 本机运行
 
 使用独立 Ubuntu 22.04 终端，不加载 IDF 环境。准备构建工具、CMake、
-`python3-colcon-common-extensions`、`python3-jsonschema`、Humble ROS Base、
+`python3-colcon-common-extensions`、`python3-jsonschema`、`libboost-thread-dev`、
+`libboost-serialization-dev`、Humble ROS Base、
 `ros-humble-rosidl-default-generators`、`ros-humble-robot-state-publisher`、
 `ros-humble-tf2-ros-py`、`ros-humble-diagnostic-msgs`、
 `ros-humble-nav2-bringup`、`ros-humble-slam-toolbox` 和
@@ -46,6 +47,12 @@ ros2 launch fishbot_bringup robot.launch.py mode:=simulation stack:=navigation
 内核可限制实际大小，配置不修改系统参数。需要接入的仿真客户端在初始化 ROS 前也应设置
 `FASTRTPS_DEFAULT_PROFILES_FILE="$(ros2 pkg prefix --share fishbot_bringup)/config/virtual_dds.xml"`
 并导出该变量。资格测试使用独立进程自动设置，实物终端应独立启动。
+
+虚拟建图与导航都使用本机 Humble 的异步 SLAM Toolbox 库。进程
+`virtual_slam` 只负责启动和退出。收到 SIGINT 或 SIGTERM 后，它让当前回调返回，
+断开 TF 监听与激光过滤器，关闭 ROS 上下文并等待地图和变换发布线程结束。
+该顺序依赖 Humble 2.6.10 的接口与线程所有权，升级前要重验。实物入口保持
+系统的建图启动文件。导航验收同时检查动作、里程、禁能反馈和建图进程的正常退出。
 
 仿真图拒绝实物参数、默认域及非本机传输。实物建图与导航拒绝仓内参考模型。
 `calibrated` 仅声明主机外参的来源，不能授权电机。当前固件拒绝驱动。不要在
@@ -85,6 +92,13 @@ ros2 launch fishbot_bringup robot.launch.py mode:=simulation stack:=navigation
 失联或超龄仍报告 STALE，恢复后以新帧展示控制器保留的历史。实物状态的 QoS 不变。
 底盘每次推进固定 10 ms，传感器相对年龄来自模型。实时发布受宿主调度影响，
 确定性重放以无 DDS 的 SIL 场景为准。
+
+模拟器记录最近 26 个模型步的本机采集时刻，覆盖 250 ms 上限及当前步。
+签发与接收时刻都以各自最近且不晚于该时刻的模型步为原点，
+步内偏移统一限制在 0 至 9999 µs。这样延迟调度时，两端都位于同一条模型时间轴。
+缺失历史、签发时间在未来、任一时间域超龄均拒绝。控制器继续按模型时间
+检查命令是否早于授权。有效期取两域剩余时间的较小值，并在下一步检查
+本机截止点，防止主机暂停期间旧许可被后来的命令续用。
 
 板端 IMU 有效期为 50 ms。桥端另检查包含传输的 100 ms 上限，超声为 250 ms。
 两种传感器各自要求采样时间递增且模 2³² 序号前进，会话重建后重新建基线。

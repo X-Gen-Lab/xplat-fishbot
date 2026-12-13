@@ -36,6 +36,10 @@ g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=undefined \
     -Icomponents/motion/include tests/motion/consumer.cpp "$work/motion.c.o" \
     -lm -o "$work/consumer"
 "$work/consumer"
+g++ -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=undefined \
+    -fno-sanitize-recover=all "${inc[@]}" -Isimulation tests/control/virtual_time_test.cpp \
+    "$work"/{control,estimate,motion}.c.o -lm -o "$work/virtual-time"
+"$work/virtual-time"
 test_c "$work"/{control,estimate,motion,sensing}.c.o tests/control/control_test.c
 test_c "$work"/{control,estimate,motion}.c.o tests/control/estimate_test.c
 test_c "$work"/{panel,render,sensing}.c.o tests/panel/panel_test.c

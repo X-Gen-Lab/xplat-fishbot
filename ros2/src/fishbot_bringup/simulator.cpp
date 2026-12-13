@@ -8,6 +8,7 @@
  */
 
 #include "plant.h"
+#include "virtual_time.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -46,7 +47,8 @@ class Simulator : public rclcpp::Node {
     rclcpp::Publisher<Joint>::SharedPtr joints_;
     rclcpp::Publisher<Scan>::SharedPtr scans_;
     rclcpp::TimerBase::SharedPtr timer_;
-    std::chrono::steady_clock::time_point previous_{};
+    fishbot::VirtualTime time_;
+    uint64_t permit_until_{}, drive_until_{}, active_until_{};
     double radius_;
 
     /** \brief           Share CLOCK_MONOTONIC with the local bridge. */
@@ -56,14 +58,11 @@ class Simulator : public rclcpp::Node {
         return duration_cast<microseconds>(t).count();
     }
 
-    /** \brief           Apply the board's age limits on local time. */
-    bool receive(fb_request_t& r, uint64_t issued, uint32_t ttl) {
-        using namespace std::chrono;
-        auto gap = duration_cast<microseconds>(steady_clock::now() - previous_);
-        uint64_t at =
-            plant_.sample_us + std::min<int64_t>(gap.count(), FB_PERIOD_US - 1);
+    /** \brief           Bind each request to both time domains. */
+    bool receive(fb_request_t& r, uint64_t issued, uint32_t ttl,
+                 uint64_t& expires) {
         return r.session == input_.session &&
-               fb_command_window(&r, issued, stamp_us(), ttl, 0, at);
+               time_.window(r, issued, stamp_us(), ttl, expires);
     }
 
     /** \brief           Import a zero-velocity authorization or withdrawal. */
@@ -73,7 +72,8 @@ class Simulator : public rclcpp::Node {
         r.token = m.idle_token;
         r.seq = m.request_id;
         r.velocity = {m.vx, m.vy, m.wz};
-        if (!m.enable || !receive(r, m.issued_us, 150) || input_.has_enable)
+        if (!m.enable || !receive(r, m.issued_us, 150, permit_until_) ||
+            input_.has_enable)
             input_.revoke = true;
         else
             input_.has_enable = true;
@@ -88,7 +88,7 @@ class Simulator : public rclcpp::Node {
         r.token = m.arm_epoch;
         r.seq = m.seq;
         r.velocity = {m.vx, m.vy, m.wz};
-        if (!receive(r, m.issued_us, m.ttl_ms))
+        if (!receive(r, m.issued_us, m.ttl_ms, drive_until_))
             input_.revoke = true;
         else
             input_.has_drive = true;
@@ -120,13 +120,25 @@ class Simulator : public rclcpp::Node {
 
     /** \brief           Advance one model step and send 50 Hz DDS data. */
     void step() {
+        const uint64_t now = stamp_us();
+        if ((active_until_ && now >= active_until_) ||
+            (input_.has_enable && now >= permit_until_) ||
+            (input_.has_drive && now >= drive_until_))
+            input_.revoke = true;
+        auto previous = plant_.control.state;
         fb_plant_step(&plant_, &input_);
-        previous_ = std::chrono::steady_clock::now();
+        const auto& c = plant_.control;
+        if (c.state == FB_ARMED && previous != FB_ARMED)
+            active_until_ = now + FB_MAX_TTL_US;
+        else if (c.state == FB_RUN && input_.has_drive)
+            active_until_ = drive_until_;
+        else if (c.state != FB_ARMED && c.state != FB_RUN)
+            active_until_ = 0;
         uint64_t session = input_.session;
         input_ = {};
         input_.session = session;
-        const auto& c = plant_.control;
         const uint64_t sample = stamp_us();
+        time_.sample(sample, plant_.sample_us);
         const rclcpp::Time when(sample * 1000);
         Clock tick;
         tick.clock = when;
