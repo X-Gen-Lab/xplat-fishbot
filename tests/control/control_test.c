@@ -678,6 +678,7 @@ static void local_manual(void) {
     fb_calibration_t cfg = s_standard;
     cfg.commissioned = false;
     cfg.local_manual = true;
+    cfg.manual_min_mv = FB_SUPPLY_MIN_MV;
     fb_control_init(&r.c, &cfg);
     assert(r.c.state == FB_FAULT);
     cfg.g.type = FB_MECANUM_X;
@@ -686,6 +687,10 @@ static void local_manual(void) {
     fb_control_init(&r.c, &cfg);
     assert(r.c.state == FB_FAULT);
     cfg.channel_mask = 15;
+    cfg.manual_min_mv = 0;
+    fb_control_init(&r.c, &cfg);
+    assert(r.c.state == FB_FAULT && r.c.reason == FB_BAD_CONFIG);
+    cfg.manual_min_mv = FB_SUPPLY_MIN_MV;
     fb_control_init(&r.c, &cfg);
     wait_steps(&r, 12);
     assert(r.c.state == FB_IDLE && !r.c.idle_token && !r.writes);
@@ -722,6 +727,7 @@ static void manual_start(fb_rig_t* r, unsigned limit) {
     fb_calibration_t cfg = s_standard;
     cfg.commissioned = false;
     cfg.local_manual = true;
+    cfg.manual_min_mv = FB_SUPPLY_MIN_MV;
     cfg.g.type = FB_MECANUM_X;
     cfg.kp = 2;
     cfg.ki = 0;
@@ -736,6 +742,24 @@ static void manual_start(fb_rig_t* r, unsigned limit) {
     r->m.has_enable = true;
     step(r);
     assert(!r->writes && r->c.state == FB_ARMED);
+}
+
+/** \brief           Contradictory ready flags cannot authorize a low bus. */
+static void manual_power(void) {
+    fb_rig_t r;
+    manual_start(&r, 100);
+    r.f.supply_mv = FB_SUPPLY_MIN_MV;
+    send(&r, .1);
+    step(&r);
+    assert(r.c.state == FB_RUN && r.writes == 4);
+    --r.f.supply_mv;
+    send(&r, .1);
+    step(&r);
+    assert(r.f.supply_ready && r.c.disabled && !r.c.arm_epoch && !r.writes);
+    ++r.f.supply_mv;
+    step(&r);
+    assert(r.c.disabled && !r.c.arm_epoch && !r.writes);
+    puts("PASS local undervoltage overrides ready, no replay after recovery");
 }
 
 /** \brief           Five hundred milliseconds belongs only to manual DRIVE. */
@@ -902,6 +926,7 @@ static void feedforward_test(void) {
     cfg.g.type = FB_MECANUM_X;
     cfg.commissioned = false;
     cfg.local_manual = true;
+    cfg.manual_min_mv = FB_SUPPLY_MIN_MV;
     cfg.ff_quadratic = 100;
     fb_control_init(&r.c, &cfg);
     assert(r.c.reason == FB_BAD_CONFIG);
@@ -918,6 +943,7 @@ static void pid_test(void) {
         start(&r, false);
         fb_calibration_t g = s_standard;
         g.local_manual = true;
+        g.manual_min_mv = FB_SUPPLY_MIN_MV;
         g.commissioned = false;
         g.g.type = FB_MECANUM_X;
         g.manual_pid = (fb_pid_t){360, 1200, 10};
@@ -979,6 +1005,7 @@ static void damping(void) {
             fb_calibration_t g = s_standard;
             g.commissioned = false;
             g.local_manual = true;
+            g.manual_min_mv = FB_SUPPLY_MIN_MV;
             g.g.type = FB_MECANUM_X;
             g.manual_pid = (fb_pid_t){360, 1200, 10};
             g.max_duty = 1;
@@ -1018,6 +1045,7 @@ static void damping(void) {
 /** \brief           Exercise command age, output gates and feedback limits. */
 int main(void) {
     local_manual();
+    manual_power();
     manual_deadline();
     manual_neutral();
     manual_stall();

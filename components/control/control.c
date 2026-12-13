@@ -79,7 +79,7 @@ static bool configured(const fb_calibration_t* g) {
           g->max_feedback_mps > g->g.max_mps && g->max_feedback_mps < 100) ||
         (g->channel_mask != 1 && g->channel_mask != 15) ||
         (g->local_manual && (g->commissioned || g->channel_mask != 15 ||
-                             g->g.type != FB_MECANUM_X)))
+                             g->g.type != FB_MECANUM_X || !g->manual_min_mv)))
         return false;
     for (int i = 0; i < 4; ++i) {
         if ((g->motor_sign[i] != 1 && g->motor_sign[i] != -1) ||
@@ -560,7 +560,7 @@ void fb_control_step(fb_controller_t* c, const fb_feedback_t* s,
     memcpy(c->counts, s->count, sizeof c->counts);
     c->previous = now;
     c->prev_release = s->release;
-    bool powered = s->supply_ready && s->supply_mv != 0;
+    bool powered = s->supply_ready && s->supply_mv >= c->cfg.manual_min_mv;
     supervise(c, m, now, powered);
     if (c->state != FB_RUN)
         goto off;

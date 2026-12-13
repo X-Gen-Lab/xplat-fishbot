@@ -66,6 +66,7 @@ typedef struct {
         channel_mask; /* 1 for the isolated M1 fixture or 15 for the chassis */
     bool commissioned;
     bool local_manual; /* Boot authority for the local mobile producer only. */
+    uint32_t manual_min_mv; /* Required bus threshold for local manual mode. */
     /* Optional local speed feedforward. All zero disables it. */
     double ff_offset, ff_blend_mps, ff_quadratic;
     double ff_knee_mps; /* Optional start of the full-speed correction. */
@@ -90,7 +91,7 @@ typedef struct {
 typedef struct {
     uint64_t release, start, end;
     uint32_t supply_mv;
-    bool supply_ready; /* Required for the local manual profile only. */
+    bool supply_ready; /* Fresh and stable. Also verify supply_mv locally. */
     uint32_t count[4]; /* modulo 2^32 */
     unsigned valid;
     bool missed;

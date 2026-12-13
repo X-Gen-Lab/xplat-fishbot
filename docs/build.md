@@ -1,6 +1,6 @@
 # 构建、复验与内部候选
 
-在 Linux 或 WSL 的 Linux 文件系统中运行。所有入口从仓库根执行，参数中的目录用绝对路径。主机依赖及 ROS 2 准备见 [README](../README.md) 和 [ROS 2 使用](ros2.md)。所有工件均用于未签收、禁止驱动的软件验证。
+在 Linux 或 WSL 的 Linux 文件系统中运行。所有入口从仓库根执行，参数中的目录用绝对路径。主机依赖及 ROS 2 准备见 [README](../README.md) 和 [ROS 2 使用](ros2.md)。本车的独立 Mobile 固件支持[现场手动驾驶](network.md)，即使 `commissioned=false` 也可经配对和授权产生驱动输出。其他未签收构建保持禁能。
 
 ## 输入
 
