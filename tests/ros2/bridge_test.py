@@ -1,4 +1,5 @@
 """Deterministic gaps between timer callbacks, using Humble message classes."""
+import math
 import sys
 from pathlib import Path
 
@@ -11,12 +12,14 @@ b.mono = lambda: clock
 b.utc = lambda: clock + 1700000000000000
 COV = [.001, 0., .0001, 0., .002, 0., .0001, 0., .003]
 
-for cls, size in ((b.Permit, 52), (b.DriveCommand, 52), (b.Feedback, 272)):
+for cls, size in ((b.Permit, 52), (b.DriveCommand, 52), (b.Feedback, 280)):
     msg = cls(session_id=42)
     if cls is b.Feedback:
         msg.pose_cov = COV
         msg.twist_cov = COV
         msg.imu_fused = True
+        msg.off_failed = msg.timing_failed = True
+        msg.off_failures, msg.timing_faults, msg.fault_write_mask = 3, 2, 7
     data = serialize_message(msg)
     assert len(data) == size and deserialize_message(data, cls) == msg
     print(f'PASS {cls.__name__} fixed-size CDR {len(data)} B including header, round trip')
@@ -194,6 +197,32 @@ for out_of_range in (1.e100, -1.e100, float('nan'), float('inf')):
     node.tick()
     assert node.revoking and not node.drives
 print('PASS non-finite and float32-overflowing Twist revoke before serialization')
+
+for src in ('nav', 'teleop', 'standard'):
+    for group, axis in (('linear', 'x'), ('linear', 'y'), ('angular', 'z')):
+        for sign in (1, -1):
+            for magnitude in (0., .045, b.FLOAT32_MAX, math.nextafter(b.FLOAT32_MAX, math.inf),
+                              3.402823466e38, float.fromhex('0x1.fffffep+127'), math.inf, math.nan):
+                fresh()
+                feedback(2)
+                node.source = src
+                node.nav_ok = lambda: True
+                clock += 1000
+                v = b.Twist()
+                setattr(getattr(v, group), axis, sign * magnitude)
+                node.command(src, v)
+                node.tick()
+                if magnitude <= float.fromhex('0x1.fffffcp+127'):
+                    assert not node.revoking and len(node.drives) == 1
+                    deserialize_message(serialize_message(node.drives[0]), b.DriveCommand)
+                else:
+                    assert node.revoking and not node.drives and not node.frames
+                    clock += 1000
+                    feedback(token=99)
+                    assert not node.revoking
+                    node.command(src, b.Twist())
+                    assert node.enable(b.SetBool.Request(data=True), b.SetBool.Response()).success
+print('PASS three sources, axes, signs, CDR float32 boundaries and recovery')
 
 fresh()
 feedback(2, odom=True)

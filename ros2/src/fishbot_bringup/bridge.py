@@ -20,7 +20,9 @@ IDLE, ARMED, RUN = 1, 2, 3
 ZERO = (0., 0., 0.)
 LATEST = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
 PLANAR = (0, 1, 5)
-FLOAT32_MAX = float.fromhex('0x1.fffffep+127')
+# Humble's generated setters use the decimal bound 3.402823466e38.
+# The largest binary32 exceeds it, including after a CDR round trip.
+FLOAT32_MAX = float.fromhex('0x1.fffffcp+127')
 
 
 def covariance(values):
