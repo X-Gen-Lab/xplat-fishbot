@@ -178,6 +178,7 @@ int fb_host_start(unsigned flags, const char* key, unsigned seed, double load,
                               .motion = !(flags & 1u),
                               .mecanum = !(flags & 2u) && !ros,
                               .local = true,
+                              .simulated = !(flags & 16u),
                               .key = key,
                               .random = entropy,
                               .navigation = ros && !(flags & 1u)};

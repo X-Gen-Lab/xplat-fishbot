@@ -285,6 +285,8 @@ async def rejection():
         assert not a.info["motion"] and not a.info["commissioned"]
         await a.request("CLAIM_CONTROL", "OBSERVE_ONLY")
         await a.expect(parked)
+        assert a.info["simulated"] and a.last["counts"] is not None
+        assert all(a.last[k] is None for k in ("pose", "twist", "target", "wheel"))
         assert not any(a.last["duty"])
         print("PASS observe only and zero output")
     with TemporaryDirectory() as td:

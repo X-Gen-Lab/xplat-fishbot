@@ -1,7 +1,14 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {response, velocity, stamp, toPixel, toMap, validGrid} from '../src/model.ts';
+import {deviceStatus, response, velocity, stamp, toPixel, toMap, validGrid} from '../src/model.ts';
 
+test('ROS simulation cannot sign hardware, UTC observation has no actions', () => {
+    const d = {mode:'ros',simulated:true,commissioned:true,motion:true,navigation:true};
+    assert.match(deviceStatus(d,null).status,/虚拟对象/);
+    const monitor = deviceStatus({...d,simulated:false,navigation:false,motion:false},null);
+    assert.ok(monitor.observe && !monitor.stop && !monitor.unsigned);
+    assert.ok(deviceStatus(d,{commissioned:false}).observe);
+});
 test('dead zone, isolation and circular clipping', () => {
     assert.deepEqual(response(.06,.08),[0,0]);
     assert.deepEqual(response(NaN,1),[0,0]);

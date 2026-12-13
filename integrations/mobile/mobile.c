@@ -361,12 +361,12 @@ static void info(writer_t* w, client_t* peer, bool commissioned) {
         "\"firmware\":\"4.0.0\",\"auth_required\":%s,\"authenticated\":%s,"
         "\"motion\":%s,\"commissioned\":%s,\"mecanum\":%s,"
         "\"navigation\":%s,\"configurable\":%s,\"config_version\":%u,"
-        "\"linear\":%.6g,\"yaw\":%.6g",
+        "\"simulated\":%s,\"linear\":%.6g,\"yaw\":%.6g",
         o->name, o->mode, o->network, bit(!o->local || o->key),
         bit(peer->trusted), bit(o->motion && commissioned), bit(commissioned),
         bit(o->mecanum), bit(o->navigation), bit(o->configure != NULL),
-        (unsigned)s_version, s_board_profile.limits.linear_mps,
-        s_board_profile.limits.yaw_radps);
+        (unsigned)s_version, bit(o->simulated),
+        s_board_profile.limits.linear_mps, s_board_profile.limits.yaw_radps);
 }
 
 size_t fb_mobile_frame(unsigned slot, const char* input, size_t len,
@@ -429,10 +429,11 @@ static void measurements(writer_t* w, const fb_control_snapshot_t* s,
     double gyro[] = {r->gyro[0], r->gyro[1], r->gyro[2]};
     double pose[] = {s->pose.x, s->pose.y, s->pose.yaw};
     double twist[] = {s->twist.x, s->twist.y, s->twist.yaw};
-    vector(w, "pose", pose, 3, s->odom_valid);
-    vector(w, "twist", twist, 3, s->odom_valid);
-    vector(w, "target", s->target, 4, fresh && !s_options->submit);
-    vector(w, "wheel", s->measured, 4, s->valid == 15);
+    vector(w, "pose", pose, 3, s->commissioned && s->odom_valid);
+    vector(w, "twist", twist, 3, s->commissioned && s->odom_valid);
+    vector(w, "target", s->target, 4,
+           fresh && s->commissioned && !s_options->submit);
+    vector(w, "wheel", s->measured, 4, s->commissioned && s->valid == 15);
     vector(w, "duty", s->duty, 4,
            fresh && !s_options->submit && !s->off_failed);
     vector(w, "gyro", gyro, 3, imu);

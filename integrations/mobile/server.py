@@ -36,7 +36,8 @@ class Service:
         if self.key is not None and (not 16 <= len(self.key) <= 64 or any(
                 b < 32 or b > 126 or b in (34, 92) for b in self.key)):
             raise ValueError("pairing key must be 16–64 visible ASCII characters")
-        flags = args.observe | (args.differential << 1) | (args.ros << 2) | (args.lan << 3)
+        flags = (args.observe | (args.differential << 1) | (args.ros << 2) |
+                 (args.lan << 3) | (args.ros_observe << 4))
         if lib.fb_host_start(flags, self.key, args.seed, args.load, args.jitter,
                              FAULTS.index(args.fault)):
             raise RuntimeError("C control worker failed to start")

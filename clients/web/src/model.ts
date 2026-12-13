@@ -6,6 +6,7 @@ export interface Info {
     mode: 'host' | 'mobile' | 'hybrid' | 'ros';
     network: string;
     commissioned: boolean;
+    simulated: boolean;
     motion: boolean;
     auth_required: boolean;
     authenticated: boolean;
@@ -15,6 +16,17 @@ export interface Info {
     config_version: number;
     linear: number;
     yaw: number;
+}
+
+export function deviceStatus(d: Info | null, f: Feedback | null) {
+    const unsigned = !d?.commissioned || f?.commissioned === false;
+    return {
+        observe: !!d && (!d.motion || unsigned),
+        unsigned,
+        stop: !!d && (d.mode !== 'ros' || d.navigation),
+        status: !d ? null : d.simulated ? '虚拟对象 · 实物未验证' :
+            unsigned ? '未签收' : '设备报告已签收'
+    };
 }
 
 export interface Feedback {

@@ -1,6 +1,6 @@
 import {Robot} from './client.ts';
 import {Chart, disable, el, monitor, num, reasons, record, rows, text, wheels} from './display.ts';
-import {velocity} from './model.ts';
+import {deviceStatus, velocity} from './model.ts';
 import type {Point, Vector} from './model.ts';
 
 const chart = new Chart();
@@ -168,7 +168,8 @@ function render() {
     const mode = d && ({host:'虚拟底盘',mobile:'Wi-Fi',hybrid:'混合模式',ros:'ROS 2'})[d.mode];
     if (!d?.mecanum) omni = false;
     if (!d) field('password').value = field('key').value = '';
-    const observe = !!d && (!d.commissioned || f?.commissioned === false);
+    const {observe, unsigned, stop, status} = deviceStatus(d,f);
+    text('observe-reason',unsigned ? 'Hardware not commissioned' : 'Read-only connection');
     el('connection').classList.toggle('live',bot.live);
     text('online', bot.linking ? '连接中' : !connected ? '未连接' : bot.live ? '已连接' : '等待反馈');
     text('name',d?.name || 'FishBot');
@@ -183,8 +184,8 @@ function render() {
     el('fault').hidden = !failed;
     if (failed) text('fault','锁存故障 · ' + (reasons[bot.feedback!.reason] || bot.feedback!.reason)
         + ' · ' + (f?.disabled ? '软件关断已确认' : '关断未确认'));
-    disable('stop-button',!authorized);
-    disable('nav-stop',!authorized);
+    disable('stop-button',!authorized || !stop);
+    disable('nav-stop',!authorized || !stop);
 
     if (page === 'drive') {
         for (const b of speedButtons) {
@@ -209,7 +210,7 @@ function render() {
         text('claim',!connected ? '连接设备' : needsAuth ? '前往认证' : observe ? '仅可观测' :
             waiting ? '等待确认' : bot.canArm ? '申请运动许可' : lease ? '释放控制权' : '申请控制权');
         disable('claim',connected && !needsAuth && (waiting || !lease && !bot.canClaim));
-        text('guidance', !f ? '等待有效反馈' : observe ? '硬件未签收，禁止运动' :
+        text('guidance', !f ? '等待有效反馈' : observe ? (unsigned ? '硬件未签收，禁止运动' : '只读连接，禁止运动') :
             enabled ? '松手即撤销许可 · 软件停止不能替代急停' :
             f.faults ? '故障锁存，禁止远程解除' : f.mine ? '等待底盘确认后再推摇杆' :
             f.owner !== 'NONE' ? '控制权已占用' : !f.stationary ? '等待静止与关断确认' :
@@ -222,8 +223,8 @@ function render() {
         rows('capabilities',{'控制方式':d && (d.mecanum ? '差速映射、麦轮' : '差速'),
             '地图服务':d && (d.navigation ? '支持' : '不支持'),
             '软件验证':'未取得放行结论',
-            '硬件签收':d && (d.mode === 'host' ? '虚拟对象 · 实物未验证' : d.commissioned ? '端侧已签收' : '未签收'),
-            '认证':d && (authorized ? d.auth_required ? '已认证' : '本地仿真' : '未认证')});
+            '硬件签收':status,
+            '认证':d && (authorized ? d.auth_required ? '已认证' : '回环会话' : '未认证')});
         el('pair').hidden = !d || authorized || !bot.secure;
         text('auth-hint', d && !authorized && !bot.secure ? '请使用已建立信任的 HTTPS 页面进行认证。' :
             '连接与认证不会自动获得运动许可。');

@@ -57,7 +57,7 @@
 <div class="signal"><svg><use href="#signal"/></svg><span id="rtt">— ms</span></div>
 <b id="state">—</b>
 </div>
-<div id="observe" class="note" hidden><strong>OBSERVE ONLY</strong> Hardware not commissioned · Motion prohibited</div>
+<div id="observe" class="note" hidden><strong>OBSERVE ONLY</strong> <span id="observe-reason">Hardware not commissioned</span> · Motion prohibited</div>
 <div id="fault" role="alert" class="note danger" hidden></div>
 <div id="message" class="note" role="status" hidden></div>
 <section id="drive" aria-label="手动控制">
@@ -117,6 +117,7 @@
 <section id="readings" hidden>
 <div class="title"><h1>实时监测</h1><span id="age"></span></div>
 <div class="panel">
+<p id="mapping" hidden>轮位与里程未标定 · M1–M4 按插座编号显示</p>
 <div class="section-title"><h2>轮缘速度 <small>m/s</small></h2><span class="key"><i></i>目标<i></i>实测</span></div>
 <div class="plots"></div></div>
 <div class="split">

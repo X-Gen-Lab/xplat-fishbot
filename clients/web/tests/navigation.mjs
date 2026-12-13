@@ -44,6 +44,8 @@ try {
     await until(()=>last?.fresh && last.commissioned && last.stationary && last.owner==='NONE',
         'idle ROS feedback',20000);
     assert.equal(await page.locator('#mode').innerText(),'ROS 2');
+    await page.locator('[data-page=device]').tap();
+    assert.match(await page.locator('#capabilities').innerText(),/虚拟对象 · 实物未验证/);
     const snap = name => page.screenshot({path:join(dir,name+'.png')});
     await page.locator('[data-page=nav]').tap();
     const idle = () => last?.fresh && last.stationary && last.state==='IDLE' &&

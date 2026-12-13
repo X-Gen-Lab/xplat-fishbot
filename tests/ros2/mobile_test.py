@@ -74,6 +74,7 @@ class Peer:
             if response.get('id') == self.counter:
                 if op == 'HELLO':
                     self.session = response['session']
+                    assert response['simulated']
                     assert response['mode'] == 'ros' and response['navigation'], response
                 elif op == 'CLAIM_CONTROL':
                     self.lease = response['lease']

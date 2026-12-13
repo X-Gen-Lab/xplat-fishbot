@@ -22,7 +22,7 @@ typedef enum {
 
 typedef struct {
     const char *name, *mode, *network, *key;
-    bool motion, mecanum, local, navigation;
+    bool motion, mecanum, local, navigation, simulated;
     uint32_t config_version;
     uint32_t (*random)(void);
     bool (*configure)(bool ap, const char* ssid, const char* password,

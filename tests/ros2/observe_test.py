@@ -80,6 +80,7 @@ async def run():
             async with client.ws_connect(f'http://127.0.0.1:{port}/ws') as ws:
                 await ws.send_json(dict(v=1, type='HELLO', id=1))
                 hello = await until(lambda msg: msg.get('id') == 1)
+                assert not hello['simulated']
                 assert hello['mode'] == 'ros' and not hello['motion'] and not hello['navigation']
                 idle = await until(lambda m: m.get('state') == 'IDLE' and m['fresh'])
                 assert idle['commissioned'] and idle['disabled'] and idle['target'] is None

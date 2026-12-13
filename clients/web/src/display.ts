@@ -38,7 +38,7 @@ const plots = labels.map(id => {
     const detail = document.createElement('small');
     box.append(title, value, canvas, detail);
     document.querySelector('.plots')!.append(box);
-    return {canvas, value, detail};
+    return {canvas, value, detail, title};
 });
 const view = document.querySelector('.schematic')!.cloneNode(true) as HTMLElement;
 view.querySelectorAll('[id]').forEach(node => { node.id += '-copy'; });
@@ -47,7 +47,7 @@ const ink = (name: string) => getComputedStyle(document.documentElement).getProp
 const history: Feedback[] = [];
 
 export function record(f: Feedback | null) {
-    if (!f || !f.fresh) history.length = 0;
+    if (!f || !f.fresh || !f.commissioned) history.length = 0;
     else {
         history.push(f);
         if (history.length > 100) history.shift();
@@ -57,6 +57,7 @@ export function wheels(f: Feedback | null) {
     labels.forEach((id,i) => {
         for (const suffix of ['', '-copy']) {
             text(id+suffix, num(f?.wheel?.[i]));
+            el(id+suffix).parentElement!.style.visibility = f?.commissioned ? '' : 'hidden';
             const w = el('chassis'+suffix).children[i+1];
             w.setAttribute('color', f?.wheel?.[i] ? 'var(--accent)' : 'var(--ink)');
         }
@@ -68,7 +69,9 @@ export const reasons = ['正常','已撤销','连接中断','超时','指令无�
 export function monitor(f: Feedback | null, age: number, rtt: number | null, limit: number) {
     text('age', f ? '最近接收 ' + Math.floor(age) + ' ms 前' : '暂无有效采样');
     const scale = Math.max(limit, ...history.flatMap(h => [...h.wheel || [], ...h.target || []].map(Math.abs)));
-    plots.forEach(({canvas,value,detail}, i) => {
+    el('mapping').hidden = f?.commissioned !== false;
+    plots.forEach(({canvas,value,detail,title}, i) => {
+        title.textContent = !f ? '—' : f.commissioned ? labels[i].toUpperCase() : 'M'+(i+1);
         const g = canvas.getContext('2d')!;
         const {width:w,height:h} = canvas;
         g.clearRect(0,0,w,h);
@@ -106,7 +109,7 @@ export function monitor(f: Feedback | null, age: number, rtt: number | null, lim
     rows('timing', {'周期序号':f?.cycle, '最坏耗时 μs':f?.worst_us, '漏唤醒':f?.missed,
         '时序故障':f?.timing_faults, '控制采样 μs':f?.sample_us, '往返耗时 ms':rtt});
     rows('safety', {'控制状态':f?.state, '状态原因':f && reasons[f.reason], '故障位':f?.faults,
-        '故障轮号': f?.failed_wheel || null, '软件关断':f && (f.disabled ? '已确认' : '未确认'),
+        '故障通道': f?.failed_wheel || null, '软件关断':f && (f.disabled ? '已确认' : '未确认'),
         '关断失败次数':f?.off_failures, '本周期写入掩码':f && '0b'+f.write_mask.toString(2).padStart(4,'0')});
 }
 

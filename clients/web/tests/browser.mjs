@@ -206,6 +206,10 @@ async function modes(browser) {
         await a.page.touchscreen.tap(r.x+r.width/2,r.y+14);
         assert.ok(!a.sent.some(m=>['CLAIM_CONTROL','ARM','DRIVE'].includes(m.type)));
         await a.snap('protected');
+        await a.page.locator('[data-page=readings]').tap();
+        await a.page.locator('#mapping').waitFor();
+        assert.deepEqual(await a.page.locator('.plot b').allTextContents(),['M1','M2','M3','M4']);
+        await a.snap('sockets');
         await a.close();
         ok('observe-only control interlock');
     }

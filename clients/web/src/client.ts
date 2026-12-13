@@ -1,4 +1,4 @@
-import {safeNumber, stamp} from './model.ts';
+import {deviceStatus, safeNumber, stamp} from './model.ts';
 import type {Feedback, Info, Navigation, Vector} from './model.ts';
 
 const errors: Record<string, string> = {
@@ -279,7 +279,7 @@ export class Robot {
             this.close('已中止控制申请');
             return;
         }
-        if (stop && this.authorized && !this.waiting('STOP')) {
+        if (stop && this.authorized && deviceStatus(this.info,this.frame).stop && !this.waiting('STOP')) {
             this.leaving = true;
             this.send('STOP');
         } else if (!this.leaving && this.lease) {
