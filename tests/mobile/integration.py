@@ -82,9 +82,13 @@ class Peer:
 class Robot:
     def __init__(self, client, url, proc):
         self.client, self.url, self.proc = client, url, proc
+        self.sockets = set()
 
     async def connect(self):
-        return await Peer(await self.client.ws_connect(self.url)).open()
+        self.sockets = {ws for ws in self.sockets if not ws.closed}
+        ws = await self.client.ws_connect(self.url)
+        self.sockets.add(ws)
+        return await Peer(ws).open()
 
     def usage(self):
         proc = Path("/proc") / str(self.proc.pid)
@@ -118,7 +122,11 @@ async def robot(*args, trust=None):
                     await asyncio.sleep(.05)
             else:
                 raise AssertionError("server not ready")
-            yield Robot(client, url, proc)
+            server = Robot(client, url, proc)
+            try:
+                yield server
+            finally:
+                await asyncio.gather(*(ws.close() for ws in server.sockets))
     finally:
         if proc.returncode is None:
             proc.send_signal(signal.SIGINT)
@@ -231,6 +239,7 @@ async def tls_contract():
                 except aiohttp.WSServerHandshakeError as denied:
                     assert denied.status == 403
             ws = await r.client.ws_connect(r.url, origin=r.url.removesuffix("/ws"))
+            r.sockets.add(ws)
             peer = await Peer(ws).open()
             await peer.request("CLAIM_CONTROL", "AUTH")
             await peer.request("AUTH", key=key.read_text())
@@ -241,6 +250,16 @@ async def tls_contract():
 
 
 async def rejection():
+    async with robot() as r:
+        for size in (511, 512, 513):
+            async with r.client.ws_connect(r.url) as ws:
+                await ws.send_str(json.dumps(dict(v=1, id=1, type="HELLO")).ljust(size))
+                msg = await ws.receive(timeout=1)
+                if size == 513:
+                    assert msg.type == aiohttp.WSMsgType.CLOSE and msg.data == 1009, msg
+                else:
+                    assert msg.json()["type"] == "DEVICE_INFO"
+        print("PASS WebSocket 511/512 accepted and 513 refused")
     async with robot("--differential") as r:
         a = await r.connect()
         await a.request("CLAIM_CONTROL")

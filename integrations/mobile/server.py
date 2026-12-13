@@ -68,7 +68,8 @@ class Service:
         slot = next((i for i in range(4) if i not in self.peers), None)
         if slot is None:
             raise web.HTTPServiceUnavailable()
-        ws = web.WebSocketResponse(max_msg_size=512, heartbeat=4, timeout=.25,
+        # aiohttp rejects sizes >= max_msg_size. The C limit is inclusive.
+        ws = web.WebSocketResponse(max_msg_size=513, heartbeat=4, timeout=.25,
                                    compress=False, writer_limit=4096)
         self.peers[slot] = None
         try:
