@@ -96,10 +96,13 @@ class Peer:
                 await self.receive()
 
     async def claim(self):
-        await self.wait(lambda: self.state.get('state') == 'IDLE' and self.state['disabled']
-                        and not self.state['mine'])
-        # Require a continuous period of quiet counts on the external adapter too.
-        await asyncio.sleep(.18)
+        # The simulator and adapter share CLOCK_MONOTONIC. Consume feedback
+        # through the 150 ms handover window, including any quiet-time reset.
+        after = time.monotonic_ns() // 1000 + 150_000
+        await self.wait(lambda: self.state.get('fresh') and self.state['sample_us'] >= after
+                        and self.state['state'] == 'IDLE' and self.state['disabled']
+                        and self.state['stationary'] and not self.state['withdrawing']
+                        and self.state['owner'] == 'NONE' and not self.state['mine'])
         await self.send('CLAIM_CONTROL')
         await self.wait(lambda: self.state.get('ready') and self.state.get('lease') == self.lease)
         await self.send('TIME_SYNC')
