@@ -377,3 +377,12 @@ before = node.state
 feedback(delay=11000, odom=True)
 assert node.revoking and node.state is before and not node.odom
 print('PASS ROS higher cycle with an older timestamp cannot publish odometry or retain permission')
+
+mobile()
+# The Web gateway received the same ARMED sample first. Its new, matching
+# drive was issued before the second reader finished dispatching that sample.
+node.pending += 1120
+clock += 2000
+node.mobile_drive(manual(1, node.arm_mark + 614))
+assert not node.revoking and len(node.drives) == 1
+print('PASS ROS independently delivered ARMED feedback uses the shared acquisition stamp')

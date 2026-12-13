@@ -78,6 +78,7 @@ class Bridge(Node):
     nav_active = False
     heartbeat = 0
     nav_traffic = 0
+    arm_mark = 0
     mobile_queued = None
 
     def __init__(self):
@@ -209,7 +210,7 @@ class Bridge(Node):
         """Do not consume the unstamped planner stream before goal acceptance."""
         if (self.source == 'mobile_nav' and self.epoch and p.enable and
                 self.nav_guard == (p.session_id, p.request_id)
-                and self.recent(p.issued_us, 150000) and p.issued_us >= self.pending):
+                and self.recent(p.issued_us, 150000) and p.issued_us >= self.arm_mark):
             self.nav_active = True
 
     def mobile_drive(self, frame):
@@ -217,7 +218,7 @@ class Bridge(Node):
             return
         last = self.mobile_queued.seq if self.mobile_queued else self.seq
         if (not self.healthy() or frame.session_id != self.state.session_id
-                or frame.arm_epoch != self.epoch or frame.seq <= last or frame.issued_us < self.pending
+                or frame.arm_epoch != self.epoch or frame.seq <= last or frame.issued_us < self.arm_mark
                 or not self.recent(frame.issued_us, 150000) or frame.ttl_ms != 150
                 or not all(abs(x) <= FLOAT32_MAX for x in (frame.vx, frame.vy, frame.wz))):
             self.stop()
@@ -387,6 +388,9 @@ class Bridge(Node):
             elif mono() - self.pending >= 250000:
                 self.stop()
             elif f.state == ARMED and f.request_id == self.request and f.arm_epoch:
+                # Independent DDS readers can receive this same sample in
+                # either order. Test its timestamp, not our callback time.
+                self.arm_mark = f.sample_us
                 self.epoch, self.pending, self.seq = f.arm_epoch, mono(), 0
                 self.frames.clear()
             elif f.state != IDLE:
