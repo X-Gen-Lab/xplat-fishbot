@@ -8,6 +8,7 @@
  */
 #include "codec.h"
 #include "mailbox.h"
+#include "plant.h"
 #include <assert.h>
 #include <inttypes.h>
 #include <pthread.h>
@@ -205,11 +206,63 @@ static void race(void) {
     fb_mailbox_take(&m);
 }
 
+/** \brief           Revoke between consumption and actuator submission. */
+static void after_take(void) {
+    fb_plant_t p;
+    fb_plant_init(&p, true, 42);
+    p.revoked = fb_mailbox_cancelled;
+    fb_mailbox_t m = {.session = 77};
+    assert(fb_mobile_submit(&m));
+    fb_mailbox_take(&m);
+    assert(m.revoke);
+    m.revoke = false;
+    for (unsigned i = 0; i < 14; ++i)
+        fb_plant_step(&p, &m);
+    assert(p.control.state == FB_IDLE && p.control.idle_token);
+    fb_request_t r = {.session = 77,
+                      .token = p.control.idle_token,
+                      .seq = 1,
+                      .received = p.now,
+                      .deadline = p.now + 150000};
+    m.has_enable = true;
+    m.enable = r;
+    assert(fb_mobile_submit(&m));
+    fb_mailbox_take(&m);
+    fb_plant_step(&p, &m);
+    assert(p.control.state == FB_ARMED);
+    r.token = p.control.arm_epoch;
+    r.velocity.x = .1;
+    r.received = p.clock_us;
+    r.seq++;
+    m = (fb_mailbox_t){.session = 77, .has_drive = true, .drive = r};
+    for (unsigned i = 0; i < 20; ++i) {
+        m.drive.received = p.clock_us;
+        m.drive.deadline = p.clock_us + 150000;
+        ++m.drive.seq;
+        assert(fb_mobile_submit(&m));
+        fb_mailbox_take(&m);
+        fb_plant_step(&p, &m);
+        assert(p.control.state == FB_RUN && p.commits == 4);
+    }
+    m.drive.received = p.clock_us;
+    ++m.drive.seq;
+    assert(fb_mobile_submit(&m));
+    fb_mailbox_take(&m);
+    assert(m.has_drive && !m.revoke);
+    assert(fb_mobile_submit(&(fb_mailbox_t){.revoke = true}));
+    fb_plant_step(&p, &m);
+    assert(p.commits == 0 && p.control.state == FB_STOP && p.control.disabled);
+    fb_mailbox_take(&m);
+    assert(m.revoke);
+}
+
 /** \brief           Run deterministic gates without physical I/O. */
 int main(void) {
     codec();
     service();
     race();
+    after_take();
+    puts("PASS live revoke after mailbox take, no actuator commit");
     printf("PASS mobile codec 20000 samples, expiry, config, 250 races\n");
     return 0;
 }

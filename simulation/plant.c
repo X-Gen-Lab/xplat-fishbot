@@ -28,7 +28,8 @@ static uint64_t clock_us(void* ctx) {
 /** \brief           Deliver a withdrawal during a sequence of writes. */
 static bool cancelled(void* ctx) {
     fb_plant_t* p = ctx;
-    return p->cancel_after && p->commits >= p->cancel_after;
+    return (p->revoked && p->revoked(ctx)) ||
+           (p->cancel_after && p->commits >= p->cancel_after);
 }
 
 /** \brief           Model four sequential, individually fallible writes. */
