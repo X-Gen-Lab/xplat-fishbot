@@ -14,6 +14,9 @@
 typedef unsigned TickType_t;
 typedef int BaseType_t;
 typedef int esp_err_t;
+#define SENS_SAR_DATE_V           0x0fffffffu
+#define REG_GET_FIELD(reg, field) fb_test_sar_date()
+uint32_t fb_test_sar_date(void);
 typedef int adc_channel_t;
 typedef int adc_unit_t;
 typedef void* adc_oneshot_unit_handle_t;

@@ -45,6 +45,14 @@ static bool fail(const char* name) {
 }
 
 static int s_adc, s_cal;
+static bool s_adc_released;
+
+uint32_t fb_test_sar_date(void) {
+    if (fail("adc-absent"))
+        return 0;
+    return fail("adc-floating") ? SENS_SAR_DATE_V : 0x2101180u;
+}
+
 int adc_oneshot_io_to_channel(int pin, int* unit, int* channel) {
     assert(pin == 14);
     *unit = 1;
@@ -73,13 +81,16 @@ int adc_cali_create_scheme_curve_fitting(
 }
 
 int adc_oneshot_del_unit(void* adc) {
-    assert(adc == &s_adc && fail("adc-cal"));
+    assert(adc == &s_adc && !s_adc_released);
+    assert(fail("adc-cal") || fail("adc-absent") || fail("adc-floating"));
+    s_adc_released = true;
     return 0;
 }
 
 int adc_oneshot_read(void* adc, int channel, int* value) {
     static unsigned s_reads;
-    assert(adc == &s_adc && channel == 3);
+    assert(adc == &s_adc && channel == 3 && !s_adc_released);
+    assert(!fail("adc-absent") && !fail("adc-floating"));
     if (fail("adc-gap") && s_tick >= 32 && s_tick < 40)
         return -1;
     bool usb = fail("usb") || (fail("adc-drop") && s_tick == 30);
@@ -392,8 +403,10 @@ static void read_panel(fb_panel_input_t* input) {
 /** \brief           Check timeout and failure values before a later recovery.
  */
 static void check_reading(fb_readings_t r) {
-    if (fail("adc-clip") || fail("adc-cal") || fail("adc-fail") ||
-        (fail("adc-gap") && s_tick >= 37 && s_tick < 40)) {
+    if (fail("adc-absent") || fail("adc-floating")) {
+        assert(s_adc_released && !r.supply_mv && !r.supply_ready);
+    } else if (fail("adc-clip") || fail("adc-cal") || fail("adc-fail") ||
+               (fail("adc-gap") && s_tick >= 37 && s_tick < 40)) {
         assert(!r.supply_mv && !r.supply_ready);
     } else if (fail("usb") || (fail("adc-drop") && s_tick == 30)) {
         assert(r.supply_mv == 4869 && !r.supply_ready);

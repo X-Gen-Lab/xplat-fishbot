@@ -21,6 +21,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/task.h"
+#include "soc/sens_reg.h"
 #include <math.h>
 
 enum {
@@ -294,7 +295,11 @@ static bool supply_open(void) {
                                            .chan = s_channel,
                                            .atten = config.atten,
                                            .bitwidth = config.bitwidth};
-    if (adc_oneshot_config_channel(s_adc, s_channel, &config) != ESP_OK ||
+    /* On S3 the oneshot HAL polls SENS for completion with no timeout.
+     * Probe the block after power acquisition, before any conversion. */
+    uint32_t date = REG_GET_FIELD(SENS_SARDATE_REG, SENS_SAR_DATE);
+    if (!date || date == SENS_SAR_DATE_V ||
+        adc_oneshot_config_channel(s_adc, s_channel, &config) != ESP_OK ||
         adc_cali_create_scheme_curve_fitting(&cal, &s_cal) != ESP_OK) {
         if (adc_oneshot_del_unit(s_adc) != ESP_OK)
             ESP_LOGW("supply", "ADC release failed");

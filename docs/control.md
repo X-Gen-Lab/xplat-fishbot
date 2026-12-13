@@ -8,6 +8,8 @@
 
 ## 本车手动供电与起步
 
+在 ESP32-S3 上，板级驱动申请 ADC 单元后先读 [SENS 日期字段](https://github.com/espressif/esp-idf/blob/v5.5.6/components/soc/esp32s3/register/soc/sens_reg.h)。该字段全零或全一时按外设不可用处理，释放单元并报告供电缺测，其他感知任务继续运行。这是启动探测，无法为启动后发生的 [单次转换等待](https://github.com/espressif/esp-idf/blob/v5.5.6/components/hal/adc_oneshot_hal.c)提供硬超时保证。
+
 此前板端供电估读在 USB 下约 4.87 V、接入电池时约 11.7 V。采用 9.0 V 作为本车外部供电识别值。应用从感知组件的 `FB_SUPPLY_MIN_MV` 读取阈值并传入控制器。控制器每拍复核供电就绪标志和电压，任一不满足时撤销手动许可。感知任务每 10 ms 在 GPIO14 取三次样本，使用中值。电压达到识别值并保持 100 ms 才允许申请控制权。中值低于识别值时立即撤销，样本缺失满 60 ms 也撤销。电源恢复后必须重新申请。此处没有测量驱动端电流或独立开关状态，板端电压也未用外部电表校准。
 
 本车独立 Mobile 固件通过板级入口 `fb_drive_open_mobile` 选择 1 kHz，MCPWM 时间基准为 500 kHz，每周期仍为 500 格。其他构建的 `fb_drive_open` 仍为 20 kHz。本车专用手动响应在映射与极性核对通过后加载，参数集中在[产品配置](../config/product.json)的 `manual_response`。静止、供电、配对和许可条件不变。1 kHz 下电机可能发出可闻声。

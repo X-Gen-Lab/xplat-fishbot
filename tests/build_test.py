@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from ci_impact import select, changes, verify
 from firmware import RECORD, development_stage, digest, files, identity
-from image_check import check_mobile_timers
+from image_check import check_mobile_timers, qemu_cycle
 from layout import require
 from package import BROWSER_SCENARIOS, check_browser
 from ros_processes import confirmed, fresh_after, observe
@@ -72,6 +72,17 @@ def reject(fn, *args):
     except ValueError:
         return
     raise AssertionError(f"expected rejection: {fn.__name__}")
+
+
+def test_virtual_supply():
+    rows = [f"fishbot: n={n} state=1 reason=0 disabled=1 commissioned=0 "
+            "local_manual=0 active_mask=1 input_mv=0 supply_ready=0" for n in [1, 101, 201]]
+    log = "\n".join(rows)
+    require(qemu_cycle(log) == 201, "valid virtual boot")
+    for original, wrong in (("input_mv=0", "input_mv=11700"), ("supply_ready=0", "supply_ready=1"),
+                            ("local_manual=0", "local_manual=1"), ("supply_ready=0", "")):
+        reject(qemu_cycle, log.replace(original, wrong, 1))
+    print("PASS virtual startup requires missing supply and inactive manual mode")
 
 
 def test_browser_receipt():
@@ -196,5 +207,6 @@ if __name__ == "__main__":
     test_matrix()
     test_mobile_timers()
     test_browser_receipt()
+    test_virtual_supply()
     test_feedback()
     print("PASS source refresh, cache integrity, tool/message invalidation and CI impact")

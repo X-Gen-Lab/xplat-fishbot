@@ -24,7 +24,7 @@
 | `scripts/check.sh "$XPLAT"` | 主机运动、控制与面板闭包、单库导出、板级七模块闭包、22 信号及 231 对内存换位、实际冲突解析和恢复 |
 | `scripts/build.sh sil` | [模型与指标](control.md)、ASan/UBSan、27 组双跑、时序和故障反例、输入与 CSV 一致性 |
 | `scripts/build.sh local`、`mobile`、`microros` 与 `hybrid` | 四个全新输出，核对输入、ELF、BIN、链接 MAP 与 0x177000 字节分区。集成版还核对编译数据库和消息副本 |
-| `scripts/qemu.sh` | 仅模型。检查日志推进、BOOT 后保持禁能且未签收、无崩溃。按指令数推进虚拟时钟以降低宿主调度抖动的影响 |
+| `scripts/qemu.sh` | 仅模型。检查日志推进、BOOT 后保持禁能且未签收、手动模式关闭、供电缺测、无崩溃。按指令数推进虚拟时钟以降低宿主调度抖动的影响 |
 | `scripts/ros_check.sh` | Humble 本机 DDS、安装后启动、TF、旧帧、撤销、SLAM 和 Nav2 模拟目标 |
 | `scripts/agent_check.sh` | Linux 客户端、生产会话与回环 Agent，独立实体重建、时间同步、收发与断连 |
 | `scripts/build.sh qualification` | [两次隔离冷检出](build.md)、Web 与四类固件逐字节对比、八次 QEMU、ROS、Agent、归档与摘要。独立角色须另行签署观测 |
@@ -51,6 +51,8 @@
 | G16 稳定性与预算 | [Host 长测](host.md)真实 24 小时，1000 次重连，峰值与尾部。需单独核实板端在线资源 |
 | G17 CI、G18 重建 | 同提交远端全量任务、原有回归、双冷回执和反例、物料及各产物摘要 |
 | G19 独立审查、G20 交付 | 两组独立审查和独立 QA、版本、许可、文档和离线报告逐项核对 |
+
+ESP32-S3 模型没有可用的 SENS 单次转换。ESP-IDF 5.5.6 会在进入应用前执行 [ADC 初始化](https://github.com/espressif/esp-idf/blob/v5.5.6/components/esp_adc/adc_common.c)。[模拟启动脚本](../scripts/qemu.sh)每次新建 [QEMU 的临时 eFuse 文件](https://docs.espressif.com/projects/esp-idf/en/v5.5.6/esp32s3/api-guides/tools/qemu.html)，只设置 [BLOCK2 中的 ADC 校准格式版本](https://github.com/espressif/esp-idf/blob/v5.5.6/components/efuse/esp32s3/esp_efuse_table.csv)，避免构造阶段等待自校准。不从实板读取，不改应用镜像，也不提供虚拟电池读数。每个控制快照都应报告 `local_manual=0`、`input_mv=0` 和 `supply_ready=0`。供电有效、掉电与恢复在主机夹具验证。
 
 常规资格入口不会等待 24 小时，正式候选须另跑长测并核对同一 SHA。浏览器自动化不能签收 Android 和 iOS 实机，QEMU 不含真实射频、机械或证书工位。阻断问题修复后重新冻结，旧回执不能沿用。未通过适用软件门不得声明交付。正式发行另需授权。
 
