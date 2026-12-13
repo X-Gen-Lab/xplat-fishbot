@@ -1,20 +1,23 @@
 import {Tuning} from './tuning.ts';
 import {Robot} from './client.ts';
 import {Chart, disable, el, monitor, num, reasons, record, rows, text, wheels} from './display.ts';
-import {deviceStatus, dutyAvailable, idleChoice, velocity} from './model.ts';
-import type {Point, Vector} from './model.ts';
+import {deviceStatus, dutyAvailable, idleChoice, isCurve, response, velocity} from './model.ts';
+import type {Curve, Point, Vector} from './model.ts';
 
 const chart = new Chart();
 const bot = new Robot(render, clearPointers, f => { record(f); tuning.capture(f); }, n => chart.receive(n));
 const tuning = new Tuning(bot, openPage);
 const pageButtons = document.querySelectorAll<HTMLButtonElement>('[data-page]');
 const speedButtons = document.querySelectorAll<HTMLButtonElement>('[data-ratio]');
+const curves = document.querySelectorAll<HTMLButtonElement>('[data-curve]');
 const modelButtons = document.querySelectorAll<HTMLButtonElement>('[data-model]');
 const field = (name:string) => el<HTMLInputElement>(name);
 const theme = matchMedia('(prefers-color-scheme: dark)');
 let page = 'drive';
 let ratio = .3;
 let idleSeconds = 120;
+let curve: Curve = 'balanced';
+let align = true;
 let duty: number | undefined;
 let profile = '';
 let temporary = false;
@@ -24,6 +27,8 @@ function preferences() {
     if (key === profile) return;
     profile = key;
     ratio = .3;
+    curve = 'balanced';
+    align = true;
     idleSeconds = info?.idle_s ?? 120;
     duty = info?.max_duty_pct;
     temporary = false;
@@ -37,6 +42,8 @@ function preferences() {
         }
         ratio = saved.speed / 100;
         if (idleChoice(saved.idleSeconds)) idleSeconds = saved.idleSeconds;
+        if (isCurve(saved.curve)) curve = saved.curve;
+        if (typeof saved.align === 'boolean') align = saved.align;
     } catch { temporary = true; }
 }
 function locked() {
@@ -50,46 +57,105 @@ function tune(speed: number, cap: number | undefined, idle = idleSeconds) {
     ratio = speed / 100;
     duty = cap;
     idleSeconds = idle;
-    try { localStorage.setItem(profile, JSON.stringify({speed, duty, idleSeconds})); temporary = false; }
+    try { localStorage.setItem(profile, JSON.stringify({speed, duty, idleSeconds, curve, align})); temporary = false; }
     catch { temporary = true; }
     render();
 }
 field('speed-scale').oninput = () => tune(field('speed-scale').valueAsNumber, duty);
 field('duty-scale').oninput = () => tune(Math.round(ratio * 100), field('duty-scale').valueAsNumber);
-el('reset-drive').onclick = () => tune(30, bot.info?.max_duty_pct, bot.info?.idle_s ?? 120);
+el('reset-drive').onclick = () => {
+    if (locked()) return;
+    curve = 'balanced';
+    align = true;
+    tune(30, bot.info?.max_duty_pct, bot.info?.idle_s ?? 120);
+};
+for (const b of curves) b.onclick = () => {
+    if (locked() || !bot.keepControl || !isCurve(b.dataset.curve)) return;
+    curve = b.dataset.curve;
+    tune(Math.round(ratio*100),duty);
+};
+field('axis-assist').onchange = () => {
+    if (locked() || !bot.keepControl) return;
+    align = field('axis-assist').checked;
+    tune(Math.round(ratio*100),duty);
+};
+let lastPreview = '';
+function previewCurve(linear: number) {
+    for (const b of curves) {
+        b.disabled = locked();
+        b.setAttribute('aria-pressed',String(curve === b.dataset.curve));
+    }
+    field('axis-assist').disabled = locked();
+    field('axis-assist').checked = align;
+    const key = [curve,linear,ratio].join('/');
+    if (key === lastPreview) return;
+    lastPreview = key;
+    const gain = (r:number) => response(r,0,.9,curve)[0];
+    const path = Array.from({length:51},(_,i) => (i ? 'L' : 'M')+(1+106*i/50).toFixed(1)
+        +' '+(53-52*gain(i/50)).toFixed(2)).join(' ');
+    el('gain-line').setAttribute('d',path);
+    el('midpoint').setAttribute('cy',String(53-52*gain(.5)));
+    text('half-speed','半杆 ' + (linear * ratio * gain(.5)*100).toFixed(1) + ' cm/s');
+    text('curve-help',{fine:'原曲线，方便小幅微调',balanced:'轻推细调，中段提速更快',direct:'出死区后线性提速'}[curve]);
+}
 field('idle-limit').onchange = () => tune(Math.round(ratio * 100), duty, Number(field('idle-limit').value));
 el('maximum').onclick = () => tune(100, bot.info?.max_duty_pct);
 let omniChoice: boolean | undefined;
 const useOmni = () => !!bot.info?.mecanum && (omniChoice ?? true);
 let stick: Point = [0,0], turn: number | null = null;
-const pointers = new Map<string,number>();
-
+const pointers = new Map<string,{id:number, rect:DOMRect}>();
+let painting = 0;
 function clearPointers() {
+    if (painting) cancelAnimationFrame(painting);
+    painting = 0;
     pointers.clear();
     stick = [0,0]; turn = null;
     el('knob').style.transform = el('turn-knob').style.transform = '';
+    el('trace').style.transform = 'scaleX(0)';
+    text('strength','');
+    el('stick').classList.remove('pushed');
+    el('turn').classList.remove('pushed');
 }
 
+// Paint only the latest touch. Sending, cancellation and release never wait for a paint.
+function paintPointer() {
+    painting = 0;
+    if (!pointers.size || !bot.enabled) return;
+    const local = bot.keepControl;
+    const r = Math.hypot(...stick);
+    const travel = local ? Math.min(1,r/.90) : r;
+    const scale = r ? 110*travel/r : 0;
+    el('knob').style.transform = 'translate3d('+stick[0]*scale+'%,'+stick[1]*scale+'%,0)';
+    const amount = local ? response(r,0,.90,curve)[0] : 0;
+    el('stick').classList.toggle('pushed',amount > 0);
+    text('strength',amount ? Math.round(100*amount)+'%' : '');
+    el('trace').style.transform = 'rotate('+Math.atan2(stick[1],stick[0])+'rad) scaleX('+(amount ? travel : 0)+')';
+    const yaw = pointers.get('turn');
+    if (yaw && turn !== null) {
+        const x = Math.max(-1,Math.min(1,turn / (local ? .90 : 1)));
+        el('turn-knob').style.transform = 'translate3d('+x*(yaw.rect.width/2-24)+'px,0,0)';
+        el('turn').classList.toggle('pushed',Math.abs(turn) > .10);
+    }
+    showVelocity('intent',bot.intent);
+}
 for (const key of ['stick', 'turn']) {
     const pad = el(key);
     const move = (event: PointerEvent) => {
-        if (pointers.get(key) !== event.pointerId || !bot.enabled || !bot.info) return;
-        const rect = pad.getBoundingClientRect();
+        const active = pointers.get(key);
+        if (!active || active.id !== event.pointerId || !bot.enabled || !bot.info) return;
+        const rect = active.rect;
         const x = 2 * (event.clientX - rect.left) / rect.width - 1;
         const y = 2 * (event.clientY - rect.top) / rect.height - 1;
         if (key === 'stick') {
             const d = Math.max(1, Math.hypot(x,y));
             stick = [x/d, y/d];
-            el('knob').style.transform = 'translate('+stick[0]*110+'%,'+stick[1]*110+'%)';
-        } else {
-            turn = Math.min(1, Math.max(-1,x));
-            el('turn-knob').style.transform = 'translateX('+turn*(rect.width/2-24)+'px)';
-        }
-        bot.move(velocity(stick,turn,useOmni(),ratio,bot.info.linear,bot.info.yaw,bot.keepControl));
-        showVelocity('intent', bot.intent);
+        } else turn = Math.min(1, Math.max(-1,x));
+        bot.move(velocity(stick,turn,useOmni(),ratio,bot.info.linear,bot.info.yaw,
+                          bot.keepControl,curve,align));
+        if (!painting && pointers.size) painting = requestAnimationFrame(paintPointer);
     };
     const end = (event:PointerEvent) => {
-        if (pointers.get(key) !== event.pointerId) return;
+        if (pointers.get(key)?.id !== event.pointerId) return;
         if (event.type === 'pointerup') bot.rest();
         else bot.release();
     };
@@ -98,12 +164,17 @@ for (const key of ['stick', 'turn']) {
         e.preventDefault();
         try { pad.setPointerCapture(e.pointerId); }
         catch { bot.release(); return; }
-        pointers.set(key,e.pointerId);
+        const rect = pad.getBoundingClientRect();
+        if (!rect.width || !rect.height) return bot.release();
+        pointers.set(key,{id:e.pointerId,rect});
         move(e);
     };
     pad.onpointermove = move;
     pad.onpointerup = pad.onpointercancel = pad.onlostpointercapture = end;
     pad.oncontextmenu = e => e.preventDefault();
+}
+for (const event of ['scroll','resize']) {
+    window.addEventListener(event,() => { if (pointers.size) bot.release(); },{passive:true});
 }
 
 function openPage(next:string) {
@@ -213,7 +284,8 @@ appearance(preferred);
 
 function showVelocity(id:string, v?: Vector | null) {
     el(id).querySelectorAll('b').forEach((b,i) => {
-        const next = num(v?.[i]);
+        const value = v?.[i];
+        const next = bot.keepControl && value != null ? num(i<2 ? value*100 : value,i<2 ? 1 : 2) : num(value);
         if (b.textContent !== next) b.textContent = next;
     });
 }
@@ -230,8 +302,17 @@ function render() {
     text('online', bot.linking ? '连接中' : !connected ? '未连接' : bot.live ? '已连接' : '等待反馈');
     text('name',d?.name || 'FishBot');
     text('mode',bot.localPair ? '现场手动 · 未标定' : mode);
-    text('rtt',bot.rtt == null || !bot.live ? '— ms' : bot.rtt + ' ms');
-    text('state',f?.state || (d ? 'STALE' : '—'));
+    const rtt = bot.linkRtt;
+    text('rtt',rtt == null || !bot.live ? '— ms' : rtt + ' ms');
+    el('rtt').classList.toggle('delayed',bot.live && rtt != null && rtt >= 100);
+    const local = bot.keepControl;
+    const starting = f?.disabled && bot.intent.some(Boolean);
+    // During a reversal all four writes can succeed with zero duty.
+    const output = f?.duty?.length === 4 && f.duty.every(Number.isFinite)
+        ? (f.duty.some(Boolean) ? '驱动中' : '零输出') : '控制中';
+    const statusText = local && f && enabled ? bot.centering ? '回中确认' : starting ? '待反馈' :
+        f.disabled ? (f.stationary ? '可推杆' : '滑行中') : output : null;
+    text('state',statusText || f?.state || (d ? 'STALE' : '—'));
     el('state').className = f?.faults ? 'fault' : bot.live ? 'active' : '';
     el('observe').hidden = !observe;
     el('message').hidden = !bot.message;
@@ -253,6 +334,9 @@ function render() {
     disable('nav-stop',!authorized || !stop);
 
     if (page === 'drive') {
+        el('drive').classList.toggle('manual-drive',local);
+        el('si-head').hidden = local;
+        el('manual-head').hidden = !local;
         for (const b of speedButtons) {
             b.disabled = locked() && !bot.canShift;
             b.setAttribute('aria-pressed',String(ratio === Number(b.dataset.ratio)));
@@ -287,6 +371,8 @@ function render() {
             powerMissing ? voltage+' · 请检查底盘电池与独立开关' :
             waitingWheels ? waitingWheels+' 无同向反馈，请松手检查' :
             needsAuth && bot.localPair ? '点击前往认证，输入车板屏幕上的 8 位配对码' :
+            local && enabled && bot.centering ? '正在确认零速 · 满杆 ' + chosen :
+            local && enabled && starting ? '等待底盘反馈 · 满杆 ' + chosen :
             bot.keepControl && enabled ? (f.disabled ? '可推杆' + countdown : '松手停车，保留控制权') +
                 ' · 满杆 ' + chosen + (duty !== 100 ? ' · 上限 ' + duty + '%' : '') :
             bot.keepControl && bot.canArm ? '请申请运动许可' + countdown :
@@ -334,6 +420,7 @@ function render() {
         text('speed-hint',d ? '满推目标 ' + (d.linear * ratio * 100).toFixed(1) + ' cm/s · 转向 '
             + (d.yaw * ratio).toFixed(2) + ' rad/s' : '等待设备报告速度范围');
         el('local-settings').hidden = !bot.keepControl;
+        if (bot.keepControl && d) previewCurve(d.linear);
         field('idle-limit').value = String(idleSeconds);
         text('maximum','设为最高 ' + maxSpeed + ' · 占空比 ' + d?.max_duty_pct + '%');
         text('lease-help',bot.keepControl ?
@@ -356,6 +443,7 @@ function render() {
             : bot.rtt < 50 ? '良好' : bot.rtt < 100 ? '延迟偏高' : '延迟高，申请许可可能超时';
         rows('diagnostics',{'往返耗时 ms':f && bot.rtt,'链路':quality,
             ...(bot.localPair && d?.drive_ttl_ms ? {'运动指令有效期 ms':d.drive_ttl_ms} : {}),
+            ...(bot.localPair ? {'最近运动回执 ms':bot.driveRtt} : {}),
             '请求拒绝':bot.rejected,
             '可用堆 B':f?.heap || null,'最大连续块 B':f?.largest || null,'任务栈水位 B':f?.stack || null});
         const allow = d?.configurable && bot.secure && authorized;

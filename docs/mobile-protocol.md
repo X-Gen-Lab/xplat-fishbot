@@ -20,7 +20,7 @@
 | NAV_CANCEL | lease | 取消和撤权，等待结果 |
 
 服务推送 TELEMETRY（10 Hz，故障时另发同结构 FAULT），键为 state（大写）、reason（数字）、fresh、commissioned、disabled、stationary、withdrawing、owner（NONE/MOBILE_WIFI/ROS_TELEOP/ROS_NAVIGATION/SERVICE）、mine、lease（仅自己的，否则 0）、ready、arm_epoch、last_seq、sample_us、cycle、worst_us、missed、timing_faults、off_failures、off_failed、failed_wheel、faults、write_mask、mecanum、target（4 轮 m/s）、wheel（4 轮 m/s）、duty、counts、twist（vx,vy,wz）、pose（x,y,yaw）、gyro、accel、range_m、battery_v、imu_us、sonar_us、heap、largest、stack。缺测项为 null。
-每份 TELEMETRY 和 ACK 都可带新 ticket。客户端以约 50 ms 周期发送。本车专用热点报告 `drive_ttl_ms=500`，仅其 DRIVE 使用 500 ms。ARM 和其他模式仍用 150 ms。到期含等号，seq 为本次 ARM 后递增正 uint32，超过上限须重新连接。
+每份 TELEMETRY 和 ACK 都可带新 ticket。客户端稳定输入时以约 50 ms 周期发送。新版专用热点确认运动许可后，连续变化的非零速度最短间隔为 20 ms。首个非零速度和紧急归零独立处理。正常速度仅允许一条未确认，归零可以越过回执等待，但不能越过线上的上一帧。本车专用热点报告 `drive_ttl_ms=500`，仅其 DRIVE 使用 500 ms。ARM 和其他模式仍用 150 ms。到期含等号，seq 为本次 ARM 后递增正 uint32，超过上限须重新连接。
 米、秒、弧度，x 朝前，y 朝左，逆时针为正，已签收为左前右前左后右后。未签收且无现场手动授权时按插座 M1–M4 传原始计数、输出和掩码，轮速、目标、里程和车体速度为 null。simulated 为真时签收字段仅描述虚拟模型。差速禁止 vy。
 虚拟底盘支持麦轮，前端选择差速时将横轴映射为转向并令 vy 为零。切换真实轮型需要重新构建。
 导航独立推送 NAVIGATION，含 status、pose、path（坐标对列表）、remaining_m、map（width、height、resolution、origin 等与 data 占用栅格），无数据时不得合成地图。
@@ -62,6 +62,7 @@ AP 名由设备标识确定。提交匹配的原版本，成功递增一次，�
 ## 失效和重试
 
 - 本车专用热点的 DEVICE_INFO 报告 `idle_s=120`、`linear=0.311`、`yaw=1.582697`。CLAIM_CONTROL 可选整数 `idle_s` 取 30、120、300、600。持有者的遥测 `idle_left_s` 按秒向上取整。计时从申请开始，ARM 和有效非零 DRIVE 重置空闲时钟，零速心跳不重置。到期撤销。普通松手发送零速 DRIVE，留在 RUN，保持许可与 PID。等待 last_seq 覆盖归零帧、disabled 为真且 write_mask 为零，才再次发出非零速度。
+- 服务记录本地手动 DRIVE 提交成功后零与非零切换的首个序号。控制快照在 RUN 覆盖该序号后，允许持有者在下一次轮询提前收到一帧遥测。归零还要确认 disabled 且 write_mask 为零。同状态心跳不会覆盖待确认序号。普通遥测仍约 10 Hz。ACK 表示受理，执行结果以新鲜遥测为准。
 - 申请后、ARM 前，带上述参数的连接用有效 TIME_SYNC 将通信期限续到票据签发后 5 s，仍受空闲时钟限制。省略参数的待命租约上限 5 s。ARM 至首条 DRIVE 仍受 150 ms 握手时限约束。此后每条手动 DRIVE 按签发后 500 ms 截止，独立空闲上限继续生效。每个连接仅保留最近 8 张票。请求凭据签发时刻不得早于租约、已用票据和 ARM 确认边界。速度有效期从签发算起，服务端和控制器均检查，绝不按接收时间重新起算。
 - 导航每约 75 ms 用最近的票发 TIME_SYNC，仅有效凭据可将租约续到该票签发后 300 ms。普通对时成功不等于续租成功。命令截止与规划器健康检查仍独立生效。
 - 请求只有一次副作用。重复 id 被拒绝，不能自动重发丢失应答的 ARM 或配置。用新 id 读取信息及最新遥测核对。合法租约下的错误 DRIVE 可导致撤销。速度只保留最新合格值。

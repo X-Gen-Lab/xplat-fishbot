@@ -166,7 +166,7 @@ static bool accept_code(const char* code) {
 }
 
 /** \brief           Follow the AP path through the real mailbox. */
-static void manual_ap(bool expire, bool timeout) {
+static void manual_ap(bool expire, bool timeout, bool edges) {
     static const fb_mobile_options_t s_ap = {.mode = "mobile",
                                              .name = "test",
                                              .network = "SoftAP",
@@ -257,6 +257,38 @@ static void manual_ap(bool expire, bool timeout) {
     s_frame.last_seq = 1;
     assert(m.drive.deadline == issued + 500000 &&
            m.drive.source_age_us == s_time - issued);
+    if (edges) {
+        s_frame.disabled = false;
+        s_frame.write_mask = 15;
+        s_time += 10000;
+        assert(fb_mobile_poll(0, s_time, s_reply));
+        for (unsigned seq = 2; seq <= 5; ++seq) {
+            bool move = seq == 4;
+            snprintf(extra, sizeof extra,
+                     ",\"lease\":%" PRIu64 ",\"ticket\":%" PRIu64
+                     ",\"arm_epoch\":19,\"seq\":%u,\"vx\":%s,\"vy\":0,\"wz\":0",
+                     lease, field("\"ticket\":"), seq, move ? "0.2" : "0");
+            send(15 + seq, peer, "DRIVE", extra, "ACK");
+            fb_mailbox_take(&m);
+            assert(m.has_drive && m.drive.seq == seq);
+            s_time += 10000;
+            assert(!fb_mobile_poll(0, s_time, s_reply));
+            s_frame.last_seq = seq;
+            s_frame.disabled = !move;
+            s_frame.write_mask = move ? 15 : 0;
+            s_time += 10000;
+            bool report = fb_mobile_poll(0, s_time, s_reply) > 0;
+            assert(report == (seq != 3));
+            if (report)
+                assert(field("\"last_seq\":") == seq);
+        }
+        fb_mobile_close(0);
+        fb_mailbox_take(&m);
+        assert(m.revoke);
+        puts("PASS AP reports applied stop/start edges early, no repeated zero "
+             "flood");
+        return;
+    }
     if (timeout) {
         s_time = issued + 499999;
         assert(fb_mobile_poll(0, s_time, s_reply) &&
@@ -451,9 +483,10 @@ static void after_take(void) {
 int main(void) {
     codec();
     service();
-    manual_ap(false, false);
-    manual_ap(true, false);
-    manual_ap(false, true);
+    manual_ap(false, false, false);
+    manual_ap(true, false, false);
+    manual_ap(false, true, false);
+    manual_ap(false, false, true);
     race();
     after_take();
     puts("PASS live revoke after mailbox take, no actuator commit");

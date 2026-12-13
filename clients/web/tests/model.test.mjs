@@ -53,6 +53,72 @@ test('only an armed manual AP with a 500 ms deadline tolerates a long gap', t =>
     }
 });
 
+test('manual curves stay continuous, monotone and bounded, including assisted diagonals', () => {
+    for (const curve of ['fine','balanced','direct']) {
+        let last = 0;
+        for (let i=0;i<=1000;++i) {
+            const v=response(i/1000,0,.9,curve,true)[0];
+            assert.ok(v>=last && v-last<.0021 && v<=1);
+            if (i<=100) assert.equal(v,0);
+            if (i>=900) assert.equal(v,1);
+            last=v;
+        }
+        for(let a=0;a<360;++a) {
+            const theta=a*Math.PI/180;
+            const p=[Math.cos(theta),Math.sin(theta)];
+            const [x,y]=velocity(p,null,true,1,.311,1.582697,true,curve,true);
+            assert.ok(Math.hypot(x,y)<=.311 && Math.hypot(x,y)>.310998);
+            assert.ok(x*p[1]<=0 && y*p[0]<=0);
+        }
+        const drive=(x,assist)=>velocity([x,-.8],null,true,1,.311,1.582697,true,curve,assist);
+        assert.equal(drive(.04,true)[1],0);
+        assert.ok(drive(.04,false)[1]<0);
+        assert.deepEqual(drive(.2,true),drive(.2,false));
+        assert.deepEqual(velocity([.2,.45],null,true,1,.18,1,false,curve,true),
+            velocity([.2,.45],null,true,1,.18,1));
+    }
+    assert.ok(Math.abs(response(.5,0,.9,'balanced')[0]-.41)<1e-10);
+});
+
+test('changing intent, steady heartbeat, zero priority and applied-sequence barrier', t => {
+    let time=1000;
+    t.mock.method(performance,'now',()=>time);
+    const before=globalThis.document;
+    try {
+        globalThis.document={hidden:false};
+        const sent=[];
+        const bot=Object.assign(Object.create(Robot.prototype),{
+            pending:new Map(),info:{drive_ttl_ms:500,manual:true,commissioned:false},socket:{bufferedAmount:0},
+            session:1,lease:2,epoch:3,sequence:0,lastSync:time,lastDrive:time,held:false,
+            lastFrame:time,feedback:{fresh:true},intent:[0,0,0],ticket:6,ticketAt:time,
+            resetInputs(){},log(){},update(){},onFeedback(){},send(op,m){sent.push([op,m.vx]);}
+        });
+        Object.defineProperties(bot,{localPair:{value:true},keepControl:{value:true},
+            enabled:{value:true},canControl:{value:true}});
+        bot.move([.1,0,0]);
+        time+=19;bot.move([.2,0,0]);
+        assert.equal(sent.length,1);
+        time++;bot.move([.3,0,0]);
+        assert.deepEqual(sent.at(-1),['DRIVE',.3]);
+        time+=47;bot.tick();
+        assert.equal(sent.length,2);
+        time++;bot.tick();
+        assert.equal(sent.length,3);
+        bot.pending.set(1,{op:'DRIVE',sent:time});
+        time++;bot.move([0,0,0]);
+        assert.deepEqual(sent.at(-1),['DRIVE',0]);
+        bot.pending.clear();
+        time++;bot.move([.08,0,0]);
+        const frame={v:1,type:'TELEMETRY',state:'RUN',session:1,manual:true,commissioned:false,
+            mine:true,lease:2,arm_epoch:3,fresh:true,disabled:true,write_mask:0};
+        bot.receive({...frame,sample_us:1,last_seq:3});
+        bot.tick();assert.equal(sent.length,4);
+        bot.receive({...frame,sample_us:2,last_seq:4});
+        bot.tick();assert.deepEqual(sent.at(-1),['DRIVE',.08]);
+        assert.equal(sent.length,5);
+    } finally {globalThis.document=before;}
+});
+
 test('local full throw and idle choices match the manual AP', () => {
     for (const t of [30,120,300,600]) assert.equal(idleChoice(t),true);
     for (const t of [5,0,30.5,601,'120',null]) assert.equal(idleChoice(t),false);

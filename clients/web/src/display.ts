@@ -6,7 +6,10 @@ export const text = (id:string, value:unknown) => {
     const s = String(value ?? '—');
     if (el(id).textContent !== s) el(id).textContent = s;
 };
-export const disable = (id:string, value:boolean) => { el<HTMLButtonElement>(id).disabled = value; };
+export const disable = (id:string, value:boolean) => {
+    const control = el<HTMLButtonElement>(id);
+    if (control.disabled !== value) control.disabled = value;
+};
 export const num = (x?: number | null, digits=3) => x != null && Number.isFinite(x)
     ? (Math.abs(x) < .5 * 10 ** -digits ? 0 : x).toFixed(digits) : '—';
 export const list = (xs?: number[] | null, digits=3) => xs?.map(n => num(n, digits)).join(' · ') || '—';

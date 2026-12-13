@@ -73,11 +73,12 @@
 <div id="stick" class="stick" role="group" aria-label="平移与转向摇杆" aria-disabled="true">
 <div class="ticks"></div><div class="axes"></div>
 <span class="direction north">前</span><span class="direction south">后</span><span class="direction west">左</span><span class="direction east">右</span>
-<div id="knob"><span></span></div>
+<div id="trace"></div>
+<div id="knob"><span></span><b id="strength"></b></div>
 </div>
-<div class="yaw-wrap"><svg><use href="#rotate"/></svg>
+<div class="yaw-wrap"><svg><use href="#rotate"/></svg><span>左转</span>
 <div id="turn" role="group" aria-label="独立旋转摇杆" aria-disabled="true"><i id="turn-knob"></i></div>
-<svg class="mirror"><use href="#rotate"/></svg></div>
+<span>右转</span><svg class="mirror"><use href="#rotate"/></svg></div>
 </div>
 </div>
 <div class="tele">
@@ -92,7 +93,8 @@
 <div class="side"><span>FR <b id="fr">—</b></span><span>RR <b id="rr">—</b></span></div>
 </div>
 <div class="velocity">
-<div><span></span><span>Vx <small>m/s</small></span><span>Vy <small>m/s</small></span><span>ω <small>rad/s</small></span></div>
+<div id="si-head"><span></span><span>Vx <small>m/s</small></span><span>Vy <small>m/s</small></span><span>ω <small>rad/s</small></span></div>
+<div id="manual-head" hidden><span></span><span>前后 <small>cm/s</small></span><span>横移 <small>cm/s</small></span><span>转向 <small>rad/s</small></span></div>
 <div id="intent"><span>目标</span><b>—</b><b>—</b><b>—</b></div>
 <div id="actual"><span>反馈</span><b>—</b><b>—</b><b>—</b></div>
 </div>
@@ -198,6 +200,16 @@
 <div id="local-settings" hidden>
 <button id="maximum" disabled>设为最高速度</button>
 <p>实测上限来自四轮悬空直行。电量、载重和转向都会影响实际速度。满推至摇杆半径的 90% 即可达到设定目标。</p>
+<div class="stick-prefs">
+<h3>摇杆响应</h3>
+<div class="segment" role="group" aria-label="摇杆响应">
+<button data-curve="fine">精细</button><button data-curve="balanced">均衡</button><button data-curve="direct">直接</button>
+</div>
+<div class="curve-preview"><svg viewBox="0 0 108 54" aria-hidden="true"><path d="M1 1V53H107M1 27H107M54 1V53" stroke="var(--line)"/><path d="M1 53L107 1" stroke="var(--muted)" stroke-dasharray="2 3"/><path id="gain-line" stroke="var(--accent)" stroke-width="2.6"/><circle id="midpoint" cx="54" cy="33" r="3" fill="var(--accent)"/></svg>
+<div><strong id="half-speed"></strong><p id="curve-help"></p></div></div>
+<label for="axis-assist">麦轮直行辅助<input id="axis-assist" type="checkbox"></label>
+<p>轻微偏离正前、正后或左右时保持直行，大角度斜推恢复自由方向。</p>
+</div>
 <label for="idle-limit">空闲时保留控制权</label>
 <select id="idle-limit" disabled>
 <option value="30">30 秒</option><option value="120" selected>2 分钟（默认）</option>

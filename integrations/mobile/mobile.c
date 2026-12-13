@@ -30,8 +30,8 @@ typedef struct {
     client_t* client;
     uint64_t number, session, expires, request, epoch, last_issue;
     uint64_t idle_until, idle_span;
-    uint32_t seq;
-    bool navigation;
+    uint32_t seq, edge_seq;
+    bool navigation, moving;
 } lease_t;
 
 static const fb_mobile_options_t* s_options;
@@ -329,9 +329,15 @@ static const char* apply(client_t* p, const fb_command_t* cmd,
         withdraw();
         return "BUSY";
     }
+    /* Expedite the worker's applied sample once per intent transition.
+     * Identical heartbeats cannot postpone the first pending sequence. */
+    bool moving = r.velocity.x || r.velocity.y || r.velocity.yaw;
+    if (msg.has_drive && manual(s) && moving != l->moving) {
+        l->moving = moving;
+        l->edge_seq = cmd->seq;
+    }
     /* Zero heartbeats never reset the independent operator idle timer. */
-    if (l->idle_span &&
-        (msg.has_enable || r.velocity.x || r.velocity.y || r.velocity.yaw))
+    if (l->idle_span && (msg.has_enable || moving))
         l->idle_until = s_now + l->idle_span;
     l->expires = r.deadline;
     return NULL;
@@ -571,7 +577,12 @@ size_t fb_mobile_poll(unsigned slot, uint64_t now, char* out) {
     bool fault = s.faults && p->faults != s.faults;
     unsigned change = (unsigned)s.state | (ready(&s) ? 16 : 0) |
                       (fresh ? 32 : 0) | (s_lease.client == p ? 64 : 0);
-    if (!fault && change == p->change && now >= p->published &&
+    bool edge = s_lease.client == p && s_lease.edge_seq && s.state == FB_RUN &&
+                s.last_seq >= s_lease.edge_seq &&
+                (s_lease.moving || (s.disabled && !s.write_mask));
+    if (edge)
+        s_lease.edge_seq = 0;
+    if (!fault && !edge && change == p->change && now >= p->published &&
         now - p->published < 100000)
         return 0;
     p->change = change;

@@ -136,19 +136,39 @@ export interface Navigation {
 }
 
 // The pointer is expressed in normalized screen coordinates, right and down positive.
-export function response(x: number, y: number, full = 1): Point {
+export type Curve = 'fine' | 'balanced' | 'direct';
+export function isCurve(value: unknown): value is Curve {
+    return value === 'fine' || value === 'balanced' || value === 'direct';
+}
+
+export function response(x: number, y: number, full = 1, curve: Curve = 'fine', align = false): Point {
     const r = Math.hypot(x, y);
     if (!Number.isFinite(r) || r <= 0.10) return [0, 0];
-    const gain = ((Math.min(r, full) - 0.10) / (full - 0.10)) ** 1.6;
-    return [x / r * gain, y / r * gain];
+    const u = (Math.min(r, full) - .10) / (full - .10);
+    const gain = curve === 'fine' ? u ** 1.6 : curve === 'direct' ? u : u * (.64 + .36*u);
+    if (align) {
+        // Reduce thumb drift near a principal axis, preserving radial magnitude.
+        const ax = Math.abs(x), ay = Math.abs(y);
+        const q = Math.min(ax,ay) / Math.max(ax,ay);
+        if (q < .18) {
+            const f = Math.max(0,(q-.06)/.12);
+            const blend = f*f*(3-2*f);
+            if (ax < ay) x *= blend;
+            else y *= blend;
+        }
+    }
+    const length = align ? Math.hypot(x,y) : r;
+    return [x / length * gain, y / length * gain];
 }
 
 export function velocity(stick: Point, turn: number | null, mecanum: boolean,
-                         ratio: number, linear: number, yaw: number, local = false): Vector {
+                         ratio: number, linear: number, yaw: number, local = false,
+                         curve: Curve = 'fine', align = false): Vector {
     // Leave room for a fingertip near the rim without changing the dead zone.
     const full = local ? .90 : 1;
-    const [x, y] = response(...stick, full);
-    const rotation = turn === null ? (mecanum ? 0 : x) : response(turn, 0, full)[0];
+    const shape = local ? curve : 'fine';
+    const [x, y] = response(...stick, full, shape, local && mecanum && align);
+    const rotation = turn === null ? (mecanum ? 0 : x) : response(turn, 0, full, shape)[0];
     // Truncate towards zero so decimal conversion never grows the radial limit.
     const fixed = (n: number) => Math.trunc(n * 1000000) / 1000000 || 0;
     return [fixed(-y * linear * ratio), mecanum ? fixed(-x * linear * ratio) : 0,

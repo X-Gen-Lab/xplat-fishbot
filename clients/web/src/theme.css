@@ -342,3 +342,65 @@ canvas { display:block; margin:9px 0; width:100%; background:var(--soft); border
     nav button:hover,.segment button:hover { color:var(--accent) }
     .primary:not(:disabled):hover,.stop:not(:disabled):hover { filter:brightness(1.08) }
 }
+/* Manual drive: keep signed feedback, intent and the stop action visible. */
+#trace { position:absolute; width:33%; height:4px; top:calc(50% - 2px); left:50%; transform-origin:left center;
+    transform:scaleX(0); border-radius:4px; background:var(--accent); opacity:.6; z-index:1; pointer-events:none }
+#knob,#turn-knob { will-change:transform; pointer-events:none }
+#strength { display:none }
+.pushed #knob span::before { display:none }
+.pushed #strength { display:grid; place-items:center; position:absolute; inset:0; color:var(--button-text);
+    font:650 clamp(12px,3.6vw,17px) var(--mono); letter-spacing:-.5px }
+.stick.pushed #knob { box-shadow:0 3px 10px #123c4433,0 0 0 5px var(--tint) }
+.yaw-wrap span { display:none }
+.manual-drive .yaw-wrap span { display:block; font-size:12px; font-weight:600; white-space:nowrap }
+.manual-drive .yaw-wrap svg { display:none }
+.manual-drive #turn[aria-disabled=false] #turn-knob { border-color:var(--accent) }
+.manual-drive #turn.pushed #turn-knob { background:var(--button) }
+.manual-drive #turn.pushed #turn-knob::before { border-color:var(--button-text) }
+.manual-drive #intent b,.manual-drive #actual b { font-variant-numeric:tabular-nums }
+.manual-drive .velocity div { grid-template-columns:36px repeat(3,minmax(0,1fr)) }
+#manual-head span { white-space:nowrap }
+#rtt.delayed { color:var(--warn) }
+.stick-prefs { margin-top:17px; padding-top:16px; border-top:1px solid var(--line) }
+.stick-prefs h3 { margin:0 0 9px; font-size:15px }
+.stick-prefs .segment { gap:4px }
+.stick-prefs .segment button { flex:1; min-height:42px; font-size:15px; padding:6px }
+.curve-preview { display:flex; align-items:center; gap:17px; margin:12px 0; padding:12px 15px;
+    background:var(--soft); border-radius:12px }
+.curve-preview svg { width:104px; height:54px; flex-shrink:0 }
+.curve-preview strong { font-size:16px; font-variant-numeric:tabular-nums; color:var(--accent) }
+#local-settings #curve-help { margin-top:4px }
+label[for=axis-assist] { min-height:44px; margin:0 }
+#axis-assist { accent-color:var(--accent); width:24px; min-height:24px; height:24px; margin:0 4px 0 12px }
+@media (max-width:370px),(max-height:450px) {
+    .pushed #strength { font-size:11px }
+    #manual-head { font-size:11px }
+    #manual-head small { font-size:10px }
+    .curve-preview { padding:9px; gap:10px }
+    .curve-preview svg { width:76px; height:44px }
+    .curve-preview strong { font-size:14px }
+}
+@media (min-height:540px) and (max-height:625px) and (orientation:portrait) {
+    .manual-drive .hint { display:flex; font-size:11px }
+}
+@media (min-width:561px) and (max-height:600px) and (orientation:landscape) {
+    #drive.manual-drive { grid-template-columns:1fr 1.05fr; grid-template-rows:auto auto auto }
+    .manual-drive .pad,.manual-drive .control-zone { display:contents }
+    .manual-drive .switches { grid-column:1; grid-row:1/4; justify-self:start; padding:7px }
+    .manual-drive .stick { grid-column:1; grid-row:1/4; margin-left:62px; justify-self:center;
+        align-self:center; width:min(55vh,31vw) }
+    .manual-drive .tele { grid-column:2; grid-row:1; align-self:end; border-left:1px solid var(--line) }
+    .manual-drive .yaw-wrap { grid-column:2; grid-row:2; justify-self:center; padding-inline:14px; gap:10px }
+    .manual-drive #turn { height:44px }
+    .manual-drive .action { grid-column:2; grid-row:3; align-self:end }
+}
+@media (min-width:561px) and (max-height:345px) and (orientation:landscape) {
+    #drive.manual-drive .tele { padding-block:3px }
+    #drive.manual-drive .action { padding:4px 9px; gap:4px }
+    .manual-drive .hint { font-size:11px }
+    .manual-drive .ownership { font-size:11px }
+    #drive.manual-drive #turn { height:40px }
+}
+@media (max-width:370px) {
+    .manual-drive .velocity div { grid-template-columns:30px repeat(3,minmax(0,1fr)) }
+}

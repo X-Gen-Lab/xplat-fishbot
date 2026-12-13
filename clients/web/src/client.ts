@@ -50,6 +50,13 @@ export class Robot {
     private leaving = false;
     private lastDrive = 0;
     private sentMotion = false;
+    private lastSent: Vector = [0,0,0];
+    driveRtt: number | null = null;
+    private lastAck = 0;
+    get linkRtt() {
+        return this.driveWindow && now() - this.lastAck < 500 ? this.driveRtt ?? this.rtt : this.rtt;
+    }
+    get centering() { return !!this.restingSeq; }
     private held = false;
     intent: Vector = [0, 0, 0];
 
@@ -67,7 +74,7 @@ export class Robot {
         this.onNav = onNav;
         setInterval(() => this.tick(), 10);
         // Mobile engines may defer ordinary timers during gesture recognition.
-        // The same 50 ms gate also samples animation frames, never a backlog.
+        // Timers and animation frames share one gate and consume only the latest intent.
         const frame = () => {
             if (this.lease && !document.hidden) this.tick();
             requestAnimationFrame(frame);
@@ -282,7 +289,11 @@ export class Robot {
                 break;
             case 'ARM': this.armAccepted = !this.leaving; break;
             case 'NAV_GOAL': this.navigating = !this.leaving; break;
-            case 'DRIVE': this.tick(); return;
+            case 'DRIVE':
+                this.lastAck = now();
+                this.driveRtt = Math.round(this.lastAck - request.sent);
+                this.tick();
+                return;
             case 'NAV_CANCEL':
             case 'RELEASE':
             case 'STOP': this.clearLease(); break;
@@ -338,6 +349,8 @@ export class Robot {
     private clearLease() {
         this.clearInputs();
         this.restingSeq = this.epoch = this.lease = 0;
+        this.driveRtt = null;
+        this.lastAck = 0;
         this.requestedDuty = undefined;
         this.requestedPID = undefined;
         this.armAccepted = this.navigating = this.leaving = false;
@@ -372,9 +385,19 @@ export class Robot {
     }
     move(v: Vector) {
         if (!this.enabled) return;
+        const first = !this.intent.some(Boolean) && v.some(Boolean);
         this.held = true;
         this.intent = v;
+        // Returning to the dead zone with the finger down is also a stop.
+        if (this.driveWindow && this.sentMotion && !this.restingSeq && !v.some(Boolean)) {
+            if (now() - this.lastDrive >= this.sendGap) return this.release();
+            this.restingSeq = this.sequence + 1;
+            this.drive(true);
+            this.update();
+            return;
+        }
         this.tick();
+        if (first && this.driveWindow) this.update();
     }
 
     private usableTicket() {
@@ -395,6 +418,7 @@ export class Robot {
             return;
         }
         const [vx,vy,wz] = this.restingSeq ? [0,0,0] : this.intent;
+        this.lastSent = [vx,vy,wz];
         this.sentMotion = !!(vx || vy || wz);
         this.send('DRIVE', {lease:this.lease, ticket:this.ticket, arm_epoch:this.epoch,
                             seq:++this.sequence, vx, vy, wz});
@@ -419,10 +443,12 @@ export class Robot {
         this.age = age;
         if (document.hidden) return;
         if (this.enabled) {
-            if ((!this.keepControl && !this.held && t - this.armedAt >= 5000)
-                || t - this.lastDrive >= this.sendGap)
+            const gap = t - this.lastDrive;
+            const changing = this.driveWindow && !this.restingSeq && this.held && this.sentMotion
+                && this.intent.some((v,i) => this.lastSent[i] !== v);
+            if ((!this.keepControl && !this.held && t - this.armedAt >= 5000) || gap >= this.sendGap)
                 this.release();
-            else if (t - this.lastDrive >= 48 ||
+            else if (gap >= (changing ? 20 : 48) ||
                 (this.localPair && !this.restingSeq && !this.sentMotion && this.held &&
                  this.intent.some(v => v !== 0) && !this.socket.bufferedAmount)) {
                 // Send the first nonzero vector as soon as the previous ACK allows.
