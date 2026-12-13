@@ -8,6 +8,8 @@ from pathlib import Path
 import secrets
 import signal
 import socket
+import ssl
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import time
@@ -34,6 +36,7 @@ class Peer:
             if "ticket" in msg:
                 self.ticket = msg["ticket"]
             if msg["type"] in ("TELEMETRY", "FAULT"):
+                assert msg["owner"] != "ROS_TELEOP", "phantom owner during release"
                 self.last = msg
             if predicate(msg):
                 return msg
@@ -92,7 +95,7 @@ class Robot:
 
 
 @asynccontextmanager
-async def robot(*args):
+async def robot(*args, trust=None):
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
@@ -100,8 +103,10 @@ async def robot(*args):
         sys.executable, "-B", "integrations/mobile/server.py",
         "--headless", "--port", str(port), *args, stdout=asyncio.subprocess.DEVNULL)
     try:
-        async with aiohttp.ClientSession() as client:
-            url = f"http://127.0.0.1:{port}/ws"
+        connector = aiohttp.TCPConnector(ssl=trust) if trust else None
+        async with aiohttp.ClientSession(connector=connector) as client:
+            scheme = "https" if trust else "http"
+            url = f"{scheme}://127.0.0.1:{port}/ws"
             for _ in range(100):
                 if proc.returncode is not None:
                     raise AssertionError("server exited")
@@ -121,7 +126,8 @@ async def robot(*args):
 
 
 def parked(m):
-    return m.get("disabled") and m.get("state") == "IDLE" and not m.get("mine") and m.get("owner") == "NONE"
+    return (m.get("disabled") and m.get("stationary") and m.get("state") == "IDLE"
+            and not m.get("mine") and m.get("owner") == "NONE")
 
 
 async def motion(flags, velocity, component, sign):
@@ -141,6 +147,26 @@ async def motion(flags, velocity, component, sign):
         stopped = await p.expect(parked)
         assert not any(stopped["target"]) and not any(stopped["duty"])
         await p.drive(error="LEASE")
+
+
+async def transitions(p, count):
+    """Time complete request to matching C feedback, including transport."""
+    samples = []
+    for _ in range(count):
+        await p.arm()
+        sent = time.monotonic_ns()
+        await p.drive()
+        run = await p.expect(lambda m: m.get("state") == "RUN" and m.get("last_seq") == p.seq
+                             and m.get("arm_epoch") == p.epoch and m["write_mask"] == 15)
+        confirmed = time.monotonic_ns()
+        await p.request("RELEASE", lease=p.lease)
+        await p.expect(lambda m: m.get("state") == "STOP" and m["disabled"]
+                       and m["cycle"] > run["cycle"])
+        stopped = time.monotonic_ns()
+        samples.append([(confirmed - sent) / 1000, (stopped - confirmed) / 1000])
+        p.lease = 0
+        await p.expect(parked)
+    print("PASS RUN and disabled feedback us", json.dumps(samples), flush=True)
 
 
 async def competition():
@@ -180,6 +206,38 @@ async def competition():
         await c.expect(lambda m: m.get("state") == "STOP" and m["disabled"], .4)
         await c.expect(parked)
         print("PASS concurrent claims, foreign release, STOP, disconnect and timeout")
+
+
+async def tls_contract():
+    with TemporaryDirectory() as directory:
+        cert, private, key = (Path(directory)/p for p in ("cert.pem", "server.key", "pair"))
+        key.write_text(secrets.token_hex(16))
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+                        "-subj", "/CN=FishBot Test", "-addext", "subjectAltName=IP:127.0.0.1",
+                        "-keyout", private, "-out", cert], check=True, stderr=subprocess.PIPE)
+        trust = ssl.create_default_context(cafile=str(cert))
+        async with robot("--cert", str(cert), "--tls-key", str(private), "--key-file", str(key),
+                         trust=trust) as r:
+            async with aiohttp.ClientSession() as unknown:
+                try:
+                    await unknown.ws_connect(r.url)
+                    raise AssertionError("untrusted connection")
+                except aiohttp.ClientConnectorCertificateError:
+                    pass
+            for origin in ("http://localhost", "https://example.org"):
+                try:
+                    await r.client.ws_connect(r.url, origin=origin)
+                    raise AssertionError("accepted foreign origin")
+                except aiohttp.WSServerHandshakeError as denied:
+                    assert denied.status == 403
+            ws = await r.client.ws_connect(r.url, origin=r.url.removesuffix("/ws"))
+            peer = await Peer(ws).open()
+            await peer.request("CLAIM_CONTROL", "AUTH")
+            await peer.request("AUTH", key=key.read_text())
+            await peer.arm()
+            await peer.request("STOP")
+            await peer.expect(parked)
+    print("PASS WSS trust, origin and pairing on loopback")
 
 
 async def rejection():
@@ -287,6 +345,8 @@ async def stability(count, duration):
             if time.monotonic() - start >= report:
                 print("elapsed_s", round(time.monotonic()-start, 3), r.usage(), flush=True)
                 report += 60
+                if duration >= 60:
+                    await transitions(a, 1)
         final = r.usage()
         assert final["descriptors"] <= initial["descriptors"] and final["threads"] == initial["threads"]
         assert final["rss_kib"] <= initial["rss_kib"] + 4096
@@ -300,8 +360,11 @@ async def main(opts):
             ([], (0, 0, .35), 2, 1), ([], (0, .08, 0), 1, 1),
             (["--load", ".2", "--jitter", "300"], (.07, -.06, .1), 1, -1)]:
             await motion(flags, v, axis, sign)
+        async with robot() as r:
+            await transitions(await r.connect(), 20)
         await competition()
         await rejection()
+        await tls_contract()
         for name, code in [("feedback", 7), ("write", 10), ("off", 11), ("timing", 6), ("stall", 8)]:
             await fault(name, code)
         SAMPLES.sort()

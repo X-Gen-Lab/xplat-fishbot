@@ -1,8 +1,10 @@
-"""Linux loopback transport. All protocol and motion decisions stay in C."""
+"""Linux transport, loopback unless explicitly bound to a private TLS address. All protocol and motion decisions stay in C."""
 import argparse
 import asyncio
 import ctypes as ct
+from ipaddress import IPv4Address, IPv4Network
 import json
+import ssl
 from pathlib import Path
 import time
 
@@ -34,17 +36,21 @@ class Service:
         if self.key is not None and (not 16 <= len(self.key) <= 64 or any(
                 b < 32 or b > 126 or b in (34, 92) for b in self.key)):
             raise ValueError("pairing key must be 16–64 visible ASCII characters")
-        flags = args.observe | (args.differential << 1) | (args.ros << 2)
+        flags = args.observe | (args.differential << 1) | (args.ros << 2) | (args.lan << 3)
         if lib.fb_host_start(flags, self.key, args.seed, args.load, args.jitter,
                              FAULTS.index(args.fault)):
             raise RuntimeError("C control worker failed to start")
         self.peers = {}
-        self.addresses = {f"127.0.0.1:{args.port}", f"localhost:{args.port}"}
+        self.lan = args.lan
+        hosts = [args.bind] if self.lan else [args.bind, "localhost"]
+        self.addresses = {f"{host}:{args.port}" for host in hosts}
+        if args.port == (443 if args.cert else 80):
+            self.addresses.update(hosts)
         self.page = None if args.headless else (ROOT / "clients/web/dist/index.html").read_bytes()
         self.gateway = None
         if args.ros:
             from integrations.ros.gateway import Gateway
-            self.gateway = Gateway(lib)
+            self.gateway = Gateway(lib, observe=True) if args.ros_observe else Gateway(lib)
 
     async def index(self, request):
         if request.host not in self.addresses or self.page is None:
@@ -56,7 +62,8 @@ class Service:
 
     async def socket(self, request):
         origin = request.headers.get("Origin")
-        if request.host not in self.addresses or (origin and origin != f"http://{request.host}"):
+        if (request.host not in self.addresses or (self.lan and not origin) or
+                (origin and origin != f"{request.scheme}://{request.host}")):
             raise web.HTTPForbidden()
         slot = next((i for i in range(4) if i not in self.peers), None)
         if slot is None:
@@ -101,8 +108,9 @@ class Service:
                 self.gateway.tick()
             navigation = None
             if self.gateway and self.peers and micros() >= next_map:
-                navigation = json.dumps(self.gateway.telemetry(), allow_nan=False,
-                                        separators=(",", ":"))
+                message = self.gateway.telemetry()
+                if message is not None:
+                    navigation = json.dumps(message, allow_nan=False, separators=(",", ":"))
                 next_map = micros() + 100000
             # Never buffer old telemetry. A slow peer loses its stream.
             for slot, peer in list(self.peers.items()):
@@ -150,28 +158,52 @@ class Service:
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--bind", default="127.0.0.1", help="explicit RFC 1918 IPv4 requires TLS and pairing")
+    parser.add_argument("--cert", type=Path, help="trusted PEM server chain")
+    parser.add_argument("--tls-key", type=Path, help="corresponding PEM key outside the product")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--load", type=float, default=0)
     parser.add_argument("--jitter", type=int, default=0, help="sample jitter, microseconds")
     parser.add_argument("--fault", choices=FAULTS, default="none")
     parser.add_argument("--observe", action="store_true")
     parser.add_argument("--differential", action="store_true")
-    parser.add_argument("--ros", action="store_true", help="use the local DDS simulation")
+    ros = parser.add_mutually_exclusive_group()
+    ros.add_argument("--ros", action="store_true", help="use the local DDS simulation")
+    ros.add_argument("--ros-observe", action="store_true", help="read-only physical ROS feedback")
     parser.add_argument("--headless", action="store_true", help="protocol only, without assets")
     parser.add_argument("--key-file", type=Path)
     args = parser.parse_args()
+    if args.ros_observe:
+        args.ros = args.observe = True
     if not (1 <= args.port <= 65535 and 0 < args.seed < 2**32 and
             0 <= args.load <= .65 and 0 <= args.jitter <= 1000):
         parser.error("outside port, seed or SIL envelope")
     if args.ros and (args.fault != "none" or args.load or args.jitter):
         parser.error("local SIL options cannot configure the external ROS graph")
+    args.lan = args.bind != "127.0.0.1"
+    if args.lan:
+        try:
+            address = IPv4Address(args.bind)
+        except ValueError:
+            parser.error("choose a private IPv4 interface")
+        if not any(address in IPv4Network(net) for net in
+                   ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")):
+            parser.error("wildcard and public interfaces are prohibited")
+    if bool(args.cert) != bool(args.tls_key) or (args.cert or args.lan) and not (
+            args.key_file and args.cert and args.tls_key):
+        parser.error("TLS/LAN requires --cert, --tls-key and --key-file")
+    tls = None
+    if args.cert:
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.minimum_version = ssl.TLSVersion.TLSv1_2
+        tls.load_cert_chain(args.cert, args.tls_key)
     service = Service(args)
     app = web.Application(client_max_size=512)
     app.router.add_get("/", service.index)
     app.router.add_get("/ws", service.socket)
     app.cleanup_ctx.append(service.lifetime)
     app.on_shutdown.append(service.shutdown)
-    web.run_app(app, host="127.0.0.1", port=args.port, access_log=None,
+    web.run_app(app, host=args.bind, ssl_context=tls, port=args.port, access_log=None,
                 shutdown_timeout=1, handler_cancellation=True, backlog=8)
 
 

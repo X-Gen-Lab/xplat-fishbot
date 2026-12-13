@@ -344,7 +344,7 @@ export class Robot {
             && t - this.lastDrive >= 20 && t - this.lastDrive < 44;
         if (!this.leaving && (refreshROS || t - this.lastSync >= interval) && !this.waiting('TIME_SYNC')) {
             this.lastSync = t;
-            this.send('TIME_SYNC');
+            this.send('TIME_SYNC', this.ticket ? { ticket:this.ticket } : {});
         }
     }
 }

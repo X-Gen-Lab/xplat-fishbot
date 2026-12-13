@@ -46,7 +46,7 @@ static uint32_t entropy(void) {
 }
 
 bool fb_snapshot(fb_control_snapshot_t* c, fb_readings_t* r) {
-    if (s_config.navigation)
+    if (s_config.submit)
         return fb_external_snapshot(c, r);
     pthread_mutex_lock(&s_status);
     *c = s_sample;
@@ -167,13 +167,13 @@ int fb_host_start(unsigned flags, const char* key, unsigned seed, double load,
     s_config =
         (fb_mobile_options_t){.name = ros ? "FishBot ROS" : "FishBot SIL",
                               .mode = ros ? "ros" : "host",
-                              .network = "loopback",
+                              .network = flags & 8u ? "LAN" : "loopback",
                               .motion = !(flags & 1u),
                               .mecanum = !(flags & 2u) && !ros,
                               .local = true,
                               .key = key,
                               .random = entropy,
-                              .navigation = ros};
+                              .navigation = ros && !(flags & 1u)};
     if (ros) {
         s_config.submit = fb_external_submit;
         s_config.navigate = fb_external_navigate;
@@ -196,7 +196,7 @@ int fb_host_start(unsigned flags, const char* key, unsigned seed, double load,
 void fb_host_stop(void) {
     for (unsigned i = 0; i < FB_CLIENTS; ++i)
         fb_mobile_close(i);
-    if (!s_config.navigation) {
+    if (!s_config.submit) {
         pthread_mutex_lock(&s_status);
         s_done = true;
         pthread_mutex_unlock(&s_status);

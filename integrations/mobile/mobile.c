@@ -38,7 +38,7 @@ static client_t s_clients[FB_CLIENTS];
 static lease_t s_lease;
 static uint64_t s_now, s_withdrawn;
 static uint32_t s_version;
-static bool s_pending;
+static bool s_pending, s_withdrawing;
 static const char* const s_states[] = {"BOOT", "IDLE", "ARMED",
                                        "RUN",  "STOP", "FAULT"};
 
@@ -54,6 +54,7 @@ static bool withdraw(void) {
         submit(&(fb_mailbox_t){.session = s_lease.session, .revoke = true});
     s_lease = (lease_t){0};
     s_withdrawn = s_now;
+    s_withdrawing = true;
     return ok && cancel;
 }
 
@@ -63,7 +64,7 @@ void fb_mobile_init(const fb_mobile_options_t* options) {
     memset(s_clients, 0, sizeof s_clients);
     s_options = options;
     s_version = options->config_version;
-    s_pending = false;
+    s_pending = s_withdrawing = false;
     s_now = s_withdrawn = 0;
 }
 
@@ -97,6 +98,8 @@ static bool observe(uint64_t now, fb_control_snapshot_t* s, fb_readings_t* r) {
         memset(r, 0, sizeof *r);
     } else {
         s_now = now;
+        if (s->sample_us > s_withdrawn && s->disabled && !s->arm_epoch)
+            s_withdrawing = false;
     }
     lease_t* l = &s_lease;
     if (!l->client)
@@ -226,7 +229,7 @@ static const char* apply(client_t* p, const fb_command_t* cmd,
                                  r.velocity.yaw, r.received - r.source_age_us))
             return "NAV_REJECTED";
         l->navigation = true;
-        l->expires = s_now + 300000;
+        l->expires = l->last_issue + 300000;
         return NULL;
     }
     fb_mailbox_t msg = {.session = l->session};
@@ -280,8 +283,11 @@ static const char* handle(client_t* p, const fb_command_t* cmd,
         case FB_HELLO:
             return NULL;
         case FB_SYNC:
-            if (s_lease.navigation && s_lease.client == p)
-                s_lease.expires = s_now + 300000;
+            if (s_lease.navigation && s_lease.client == p) {
+                fb_request_t heartbeat = {0};
+                if (window(p, cmd, &heartbeat))
+                    s_lease.expires = s_lease.last_issue + 300000;
+            }
             return fresh ? NULL : "STALE";
         case FB_AUTH:
             if (p->failures >= 3 || !paired(cmd->key)) {
@@ -296,6 +302,8 @@ static const char* handle(client_t* p, const fb_command_t* cmd,
     }
     if (!p->trusted)
         return "AUTH";
+    if (cmd->op == FB_SOFT_STOP && s_options->submit && !s_options->motion)
+        return "OBSERVE_ONLY";
     if (cmd->op == FB_SOFT_STOP)
         return withdraw() ? NULL : "STOP_FAILED";
     if (!fresh)
@@ -464,8 +472,8 @@ size_t fb_mobile_poll(unsigned slot, uint64_t now, char* out) {
     bool mine = s_lease.client == p;
     fb_source_t source = s_lease.navigation ? FB_SOURCE_ROS_NAVIGATION
                          : s_lease.client   ? FB_SOURCE_MOBILE_WIFI
-                         : s.arm_epoch      ? FB_SOURCE_ROS_TELEOP
-                                            : FB_SOURCE_NONE;
+                         : s.arm_epoch && !s_withdrawing ? FB_SOURCE_ROS_TELEOP
+                                                         : FB_SOURCE_NONE;
     static const char* const s_sources[] = {"NONE",           "MOBILE_WIFI",
                                             "MOBILE_BLE",     "ROS_TELEOP",
                                             "ROS_NAVIGATION", "SERVICE"};
@@ -497,6 +505,8 @@ size_t fb_mobile_poll(unsigned slot, uint64_t now, char* out) {
     else
         add(&w, ",\"heap\":%u,\"largest\":%u,\"stack\":%u", s_options->heap,
             s_options->largest, s_options->stack);
+    add(&w, ",\"stationary\":%s,\"withdrawing\":%s",
+        bit(fresh && s.stationary && s.disabled), bit(s_withdrawing));
     measurements(&w, &s, &r, fresh);
     if (fresh)
         stamp(&w, p);

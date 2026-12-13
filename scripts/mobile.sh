@@ -23,7 +23,7 @@ deps="$out/py-$("$python" -c 'import sys;print(sys.implementation.cache_tag)')-$
 if [[ ! -e "$deps/.complete" ]]; then
     staging=$(mktemp -d "$out/pip.XXXXXX")
     "$python" -m pip install --disable-pip-version-check --only-binary=:all: \
-        --no-deps --target "$staging" -r "$lock"
+        --require-hashes --no-deps --target "$staging" -r "$lock"
     touch "$staging/.complete"
     mv -T "$staging" "$deps"
 fi

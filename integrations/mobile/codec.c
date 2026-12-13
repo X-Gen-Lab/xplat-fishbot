@@ -187,6 +187,8 @@ const char* fb_decode(const char* bytes, size_t size, fb_command_t* cmd) {
     unsigned op = 0;
     while (op <= FB_CANCEL && strcmp(cmd->type, s_commands[op].type))
         ++op;
+    if (op == FB_SYNC)
+        mask &= ~BIT(TICKET);
     if (op > FB_CANCEL || s_commands[op].mask != mask)
         return "FIELD";
     cmd->op = (fb_operation_t)op;

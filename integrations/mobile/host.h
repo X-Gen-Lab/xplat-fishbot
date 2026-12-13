@@ -8,7 +8,7 @@
 
 /**
  * \brief           Create one isolated process-scoped robot.
- * \param[in]       flags: Bit 0 observe, 1 differential, 2 ROS simulation.
+ * \param[in]       flags: Bits 0 observe, 1 differential, 2 ROS, 3 LAN.
  * \param[in]       key: Optional pairing key, borrowed until shutdown.
  * \param[in]       seed: Sensor noise seed.
  * \param[in]       load: Fractional load within the SIL envelope.
