@@ -25,11 +25,14 @@ typedef struct {
     bool motion, mecanum, local, navigation, simulated;
     uint32_t config_version;
     uint32_t (*random)(void);
+    bool (*pair_once)(const char* input);
     bool (*configure)(bool ap, const char* ssid, const char* password,
                       uint32_t version);
     bool (*navigate)(bool cancel, double x, double y, double yaw,
                      uint64_t issued);
     bool (*navigating)(void);
+    /* Local radio admission is distinct from external ROS delivery. */
+    bool (*radio_submit)(const fb_mailbox_t* message);
     bool (*submit)(const fb_mailbox_t* message);
     unsigned heap, largest, stack;
 } fb_mobile_options_t;

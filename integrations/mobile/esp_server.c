@@ -127,6 +127,12 @@ static bool current(const client_t* client) {
            client->generation == generation;
 }
 
+/** \brief           Check the epoch again at the actual mailbox commit. */
+static bool radio_submit(const fb_mailbox_t* m) {
+    return s_request && !s_request->closing &&
+           fb_esp_submit(s_request->generation, m);
+}
+
 /** \brief           Check the same generation at configuration admission. */
 static bool configure(bool ap, const char* ssid, const char* password,
                       uint32_t version) {
@@ -265,21 +271,23 @@ static void announce(const fb_esp_settings_t* cfg) {
 
 bool fb_esp_serve(const fb_esp_settings_t* cfg) {
     bool paired = cfg->secure && cfg->pairing[0];
-    s_options =
-        (fb_mobile_options_t){.name = cfg->device,
+    s_options = (fb_mobile_options_t){
+        .name = cfg->device,
 #ifdef FISHBOT_ROS
-                              .mode = "hybrid",
+        .mode = "hybrid",
 #else
-                              .mode = "mobile",
+        .mode = "mobile",
 #endif
-                              .network = cfg->ap ? "SoftAP" : "STA",
-                              .mecanum = s_board_profile.g.type == FB_MECANUM_X,
-                              .motion = false,
-                              .local = false,
-                              .key = paired ? cfg->pairing : NULL,
-                              .random = esp_random,
-                              .config_version = cfg->version,
-                              .configure = paired ? configure : NULL};
+        .network = cfg->ap ? "SoftAP" : "STA",
+        .mecanum = s_board_profile.g.type == FB_MECANUM_X,
+        .motion = paired || cfg->local_manual,
+        .pair_once = cfg->local_manual ? fb_esp_pair_once : NULL,
+        .radio_submit = radio_submit,
+        .local = false,
+        .key = paired ? cfg->pairing : NULL,
+        .random = esp_random,
+        .config_version = cfg->version,
+        .configure = paired ? configure : NULL};
     fb_mobile_init(&s_options);
     if (!start_server(cfg->secure))
         return false;

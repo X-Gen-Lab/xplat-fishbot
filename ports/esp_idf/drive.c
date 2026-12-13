@@ -22,7 +22,7 @@
 #error Insufficient hardware resources
 #endif
 
-enum { FB_PWM_PERIOD = FB_DUTY_TICKS + 1, FB_LIMIT = 30000 };
+enum { FB_PWM_PERIOD = FB_DUTY_TICKS, FB_LIMIT = 30000 };
 typedef struct {
     pcnt_unit_handle_t unit;
     pcnt_channel_handle_t input[2];
@@ -65,7 +65,9 @@ bool fb_drive_write(void* ctx, unsigned wheel, double duty) {
         return false;
     fb_wheel_t* w = &s_wheels[i];
     int dir = duty < 0;
-    unsigned ticks = (unsigned)(fabs(duty) * (FB_PWM_PERIOD - 1));
+    /* UP counts 0 through period-1. The SDK accepts compare == period:
+     * no falling compare event at full scale. Never force a pin high. */
+    unsigned ticks = (unsigned)(fabs(duty) * FB_PWM_PERIOD);
     if (!ticks)
         return low(w);
     return mcpwm_generator_set_force_level(w->gen[1 - dir], 0, true) ==

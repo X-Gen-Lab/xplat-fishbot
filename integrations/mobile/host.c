@@ -76,6 +76,8 @@ static void publish(const fb_plant_t* p, uint64_t now, unsigned missed) {
                                .faults = c->faults,
                                .reason = c->reason,
                                .worst_us = c->worst_us,
+                               .channel_mask = c->cfg.channel_mask,
+                               .duty_limit = c->duty_limit,
                                .commissioned = c->cfg.commissioned,
                                .disabled = c->disabled,
                                .stationary =

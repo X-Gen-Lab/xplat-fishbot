@@ -7,5 +7,5 @@ static const int motor_pins[4][4] = {
     {8, 3, 20, 19},
     {46, 9, 10, 11}
 };
-enum { TRIG_PIN = 21, ECHO_PIN = 47 };
+enum { TRIG_PIN = 21, ECHO_PIN = 47, SUPPLY_PIN = 14 };
 #endif

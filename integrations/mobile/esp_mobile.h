@@ -7,13 +7,14 @@
 #ifndef FISHBOT_ESP_MOBILE_H
 #define FISHBOT_ESP_MOBILE_H
 
+#include "app.h"
 #include "esp_wifi.h"
 #include "nvs.h"
 #include <stdbool.h>
 
 typedef struct {
     char device[21], pairing[65];
-    bool ap, secure, recovery;
+    bool ap, secure, recovery, local_manual;
     uint32_t version;
 } fb_esp_settings_t;
 
@@ -48,6 +49,21 @@ void fb_esp_recover(void);
  * \return          True while this network accepts browser connections.
  */
 bool fb_esp_online(uint32_t* generation);
+
+/**
+ * \brief           Check and consume an OLED code on the local AP.
+ * \param[in]       input: Borrowed NUL-terminated digits for one attempt.
+ * \return          True on a fresh match. Serialized by the HTTP owner.
+ */
+bool fb_esp_pair_once(const char* input);
+
+/**
+ * \brief           Commit a local command under the network generation lock.
+ * \param[in]       generation: Wi-Fi epoch captured at WebSocket upgrade.
+ * \param[in]       message: Borrowed value copied before returning.
+ * \return          False on disconnect, epoch mismatch or mailbox refusal.
+ */
+bool fb_esp_submit(uint32_t generation, const fb_mailbox_t* message);
 
 /**
  * \brief           Restrict the service to peers in the interface subnet.

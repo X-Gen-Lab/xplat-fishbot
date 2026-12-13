@@ -47,7 +47,7 @@ const ink = (name: string) => getComputedStyle(document.documentElement).getProp
 const history: Feedback[] = [];
 
 export function record(f: Feedback | null) {
-    if (!f || !f.fresh || !f.commissioned) history.length = 0;
+    if (!f || !f.fresh || !(f.commissioned || f.manual)) history.length = 0;
     else {
         history.push(f);
         if (history.length > 100) history.shift();
@@ -57,7 +57,7 @@ export function wheels(f: Feedback | null) {
     labels.forEach((id,i) => {
         for (const suffix of ['', '-copy']) {
             text(id+suffix, num(f?.wheel?.[i]));
-            el(id+suffix).parentElement!.style.visibility = f?.commissioned ? '' : 'hidden';
+            el(id+suffix).parentElement!.style.visibility = f?.commissioned || f?.manual ? '' : 'hidden';
             const w = el('chassis'+suffix).children[i+1];
             w.setAttribute('color', f?.wheel?.[i] ? 'var(--accent)' : 'var(--ink)');
         }
@@ -105,7 +105,9 @@ export function monitor(f: Feedback | null, age: number, rtt: number | null, lim
     rows('sensors', {'加速度 m/s²':list(f?.accel,2), '角速率 rad/s':list(f?.gyro,2),
         'IMU 采样 μs':f?.gyro ? f.imu_us : null, '超声波 m':num(f?.range_m),
         '测距采样 μs':f?.range_m == null ? null : f.sonar_us,
-        '电池电压 V': f?.battery_v == null ? '— 未标定或无数据' : num(f.battery_v,2)});
+        '板端估算电压 V': f?.battery_v == null ? '— 未标定或无数据' : num(f.battery_v,2),
+        '电机供电判断':!f?.manual ? '—' : f.supply_ready ? '已就绪' : '请检查电池与开关',
+        '高占空比无反馈': f?.high_ms == null ? '—' : f.high_ms+' ms / 2000 ms'});
     rows('timing', {'周期序号':f?.cycle, '最坏耗时 μs':f?.worst_us, '漏唤醒':f?.missed,
         '时序故障':f?.timing_faults, '控制采样 μs':f?.sample_us, '往返耗时 ms':rtt});
     rows('safety', {'控制状态':f?.state, '状态原因':f && reasons[f.reason], '故障位':f?.faults,

@@ -27,7 +27,7 @@
     "control": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["linear_mps", "wheel_mps", "yaw_radps", "accel_mps2", "decel_mps2", "jerk_mps3", "kp", "ki", "max_duty", "max_feedback_mps"],
+      "required": ["linear_mps", "wheel_mps", "yaw_radps", "accel_mps2", "decel_mps2", "jerk_mps3", "kp", "ki", "default_duty", "max_duty", "max_feedback_mps"],
       "properties": {
         "linear_mps": {"$ref": "#/definitions/speed"},
         "wheel_mps": {"$ref": "#/definitions/speed"},
@@ -37,6 +37,7 @@
         "jerk_mps3": {"type": "number", "minimum": 0.01, "maximum": 20000},
         "kp": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 100},
         "ki": {"type": "number", "minimum": 0, "exclusiveMaximum": 1000},
+        "default_duty": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
         "max_duty": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
         "max_feedback_mps": {"$ref": "#/definitions/speed"}
       }

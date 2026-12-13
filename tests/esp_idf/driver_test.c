@@ -14,6 +14,8 @@
 #include <stdio.h>
 
 static int s_handles[40], s_count, s_calls, s_fail;
+static unsigned s_ticks;
+static int* s_active;
 
 /** \brief           Fail one selected SDK call. */
 static int test(void) {
@@ -43,6 +45,19 @@ int operation(int* h, ...) {
     assert(h && *h);
     return test();
 }
+int mock_compare(int* h, unsigned ticks) {
+    assert(ticks > 0 && ticks <= 500);
+    s_ticks = ticks;
+    return operation(h);
+}
+int mock_level(int* h, int level, bool hold) {
+    assert(hold && (level == 0 || level == -1));
+    if (level == -1)
+        s_active = h;
+    else if (h == s_active)
+        s_active = NULL;
+    return operation(h);
+}
 int read_count(int* h, int* n) {
     *n = -3;
     return operation(h);
@@ -55,6 +70,19 @@ int64_t esp_timer_get_time(void) {
 int main(void) {
     assert(fb_drive_open() && s_count == 30 && !fb_drive_open());
     int init_calls = s_calls;
+    for (int pct = 1; pct <= 100; ++pct) {
+        assert(fb_drive_write(NULL, 0, pct / 100.0) && s_active);
+        assert(s_ticks == (unsigned)pct * 5);
+    }
+    int* positive = s_active;
+    assert(fb_drive_off(NULL) && !s_active);
+    assert(fb_drive_write(NULL, 0, -1) && s_ticks == 500);
+    assert(s_active && s_active != positive);
+    assert(fb_drive_write(NULL, 0, -.15) && s_ticks == 75);
+    assert(fb_drive_write(NULL, 0, 0) && !s_active);
+    assert(!fb_drive_write(NULL, 0, 1.001) && !s_active);
+    assert(!fb_drive_write(NULL, 0, -1.001) && !s_active);
+    puts("PASS MCPWM compare 1..100 percent, both endpoints, off");
     assert(fb_drive_write(NULL, 0, .2) && fb_drive_write(NULL, 2, -.5));
     assert(!fb_drive_write(NULL, 4, 0) && !fb_drive_write(NULL, 1, NAN));
     fb_feedback_t s = {0};

@@ -22,7 +22,8 @@ def pin_table(plan):
     return ("/* Generated from resolved board routes. See scripts/prepare.py. */\n"
             "#ifndef FISHBOT_PINS_H\n#define FISHBOT_PINS_H\n"
             "static const int motor_pins[4][4] = {\n" + ",\n".join(rows) + "\n};\n"
-            f"enum {{ TRIG_PIN = {s['sonar.trig']}, ECHO_PIN = {s['sonar.echo']} }};\n#endif\n")
+            f"enum {{ TRIG_PIN = {s['sonar.trig']}, ECHO_PIN = {s['sonar.echo']}, "
+            f"SUPPLY_PIN = {s['supply.sense']} }};\n#endif\n")
 
 
 def main():

@@ -1,6 +1,61 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {deviceStatus, response, velocity, stamp, toPixel, toMap, validGrid} from '../src/model.ts';
+import {deviceStatus, dutyAvailable, dutyMatches, response, velocity, stamp, toPixel, toMap, validGrid} from '../src/model.ts';
+import {Robot} from '../src/client.ts';
+
+test('an unconfirmed ceiling revokes the lease before a first DRIVE', () => {
+    // A synthetic local transport and a fresh first armed sample, no browser or timers.
+    for (const actual of [undefined, 7, 100]) {
+        const sent = [];
+        const bot = Object.assign(Object.create(Robot.prototype), {
+            session:1, lease:2, epoch:0, requestedDuty:8, armAccepted:true,
+            pending:new Map(), feedback:{fresh:true}, lastFrame:performance.now(),
+            info:{authenticated:true, commissioned:true, motion:true},
+            update(){}, log(){}, resetInputs(){}, onFeedback(){},
+            send(op){ sent.push(op); }
+        });
+        bot.receive({v:1, type:'TELEMETRY', session:1, sample_us:1, fresh:true,
+            state:'ARMED', commissioned:true, lease:2, mine:true, faults:0,
+            arm_epoch:3, duty_limit_pct:actual});
+        assert.deepEqual(sent,['RELEASE']);
+        assert.equal(bot.enabled,false);
+        assert.equal(bot.epoch,0);
+    }
+});
+
+test('local uncalibrated drive requires explicit AP mode, pairing and current feedback', () => {
+    const info = {manual:true, mode:'mobile', network:'SoftAP', auth_required:true,
+        authenticated:true, simulated:false, navigation:false, configurable:false, mecanum:true,
+        commissioned:false, motion:true};
+    const feedback = {fresh:true, state:'ARMED', manual:true, commissioned:false,
+        faults:0, lease:2, mine:true, arm_epoch:3, duty_limit_pct:100, supply_ready:true};
+    const bot = Object.assign(Object.create(Robot.prototype), {info, feedback, session:1,
+        lease:2, epoch:3, requestedDuty:100, lastFrame:performance.now()});
+    globalThis.location = {protocol:'http:', host:'192.168.4.1'};
+    try {
+        assert.ok(bot.localPair && bot.enabled && !deviceStatus(info,feedback).observe);
+        for (const edit of [{mode:'hybrid'},{mode:'ros'},{network:'STA'},{simulated:true},
+            {authenticated:false},{manual:false},{motion:false},{navigation:true},{configurable:true}]) {
+            bot.info = {...info,...edit};
+            assert.equal(bot.enabled,false);
+        }
+        bot.info = info;
+        for (const edit of [{manual:false},{fresh:false},{faults:1},{mine:false},{duty_limit_pct:15},
+            {supply_ready:false},{supply_ready:undefined}]) {
+            bot.feedback = {...feedback,...edit};
+            assert.equal(bot.enabled,false);
+        }
+        bot.feedback = feedback;
+        globalThis.location.host = 'example.invalid';
+        assert.equal(bot.enabled,false);
+    } finally { delete globalThis.location; }
+});
+
+test('manual drive must match the requested ceiling on each armed frame', () => {
+    for (const value of [0, 101, null, -1, 1.2, NaN, '7']) assert.equal(dutyAvailable(value),false);
+    assert.ok(dutyMatches(1,1) && dutyMatches(15,15) && dutyMatches(undefined,undefined));
+    for (const value of [undefined, 0, 6, 8, NaN]) assert.equal(dutyMatches(7,value),false);
+});
 
 test('ROS simulation cannot sign hardware, UTC observation has no actions', () => {
     const d = {mode:'ros',simulated:true,commissioned:true,motion:true,navigation:true};

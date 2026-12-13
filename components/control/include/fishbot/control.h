@@ -11,7 +11,8 @@
 extern "C" {
 #endif
 
-enum { FB_MAX_TTL_US = 250000, FB_DUTY_TICKS = 499 };
+enum { FB_MAX_TTL_US = 250000, FB_DUTY_TICKS = 500 };
+enum { FB_MANUAL_STALL_US = 2000000, FB_PROGRESS_WARN_US = 500000 };
 typedef enum {
     FB_BOOT,
     FB_IDLE,
@@ -44,10 +45,12 @@ typedef struct {
     double gyro_bias_radps;
     int motor_sign[4], encoder_sign[4];
     double kp, ki, max_duty, max_feedback_mps;
+    double default_duty; /* no explicit ARM ceiling, zero inherits max_duty */
     unsigned
         channel_mask; /* 1 for the isolated M1 fixture or 15 for the chassis */
     bool commissioned;
-    double deadband; /* zero unless supported by actuator evidence */
+    bool local_manual; /* Boot authority for the local mobile producer only. */
+    double deadband;   /* zero unless supported by actuator evidence */
     double min_gain_mps, min_tau_s,
         max_tau_s; /* optional drive response envelope */
 } fb_calibration_t;
@@ -60,10 +63,14 @@ typedef struct {
 typedef struct {
     uint64_t session; /* 0 when link or clock is unavailable */
     bool revoke, emergency, has_enable, has_drive;
+    bool mobile; /* Owner selected by the mailbox, never a wire field. */
+    unsigned arm_duty_pct;      /* ARM only, zero keeps the calibrated limit */
     fb_request_t enable, drive; /* token is idle_token or arm_epoch */
 } fb_mailbox_t;
 typedef struct {
     uint64_t release, start, end;
+    uint32_t supply_mv;
+    bool supply_ready; /* Required for the local manual profile only. */
     uint32_t count[4]; /* modulo 2^32 */
     unsigned valid;
     bool missed;
@@ -71,6 +78,12 @@ typedef struct {
     uint32_t imu_seq;
     double yaw_radps;
 } fb_feedback_t;
+
+/** \brief           Last applied output before F008, kept until cold init. */
+typedef struct {
+    uint32_t driven_us, supply_mv;
+    double duty, target_mps;
+} fb_stall_t;
 typedef struct {
     void* ctx;
     uint64_t (*clock_us)(void*);
@@ -88,7 +101,7 @@ typedef struct {
     fb_estimate_t estimate;
     fb_calibration_t cfg;
     fb_planner_t planner;
-    double target[4];
+    double target[4], duty_limit; /* active PI ceiling, normalized magnitude */
     fb_drive_state_t state;
     fb_drive_reason_t reason;
     uint64_t session, generation, idle_token, arm_epoch, request_id, last_seq;
@@ -96,6 +109,7 @@ typedef struct {
     uint64_t last_receipt, armed_since, deadline, previous, prev_release,
         stop_since, idle_since, quiet_since;
     uint32_t counts[4], cycle, worst_us, faults, stall_us[4];
+    uint32_t high_us[4]; /* Uninterrupted committed PWM > 50%, no progress. */
     bool baseline, disabled, odom_valid;
     bool off_failed, timing_failed, overrun; /* sticky within one release */
     uint32_t off_failures, timing_faults;
@@ -105,6 +119,8 @@ typedef struct {
     int direction[4];
     uint32_t quiet_us[4], reversing_us[4];
     unsigned failed_wheel, write_mask;
+    unsigned launch_mask;
+    fb_stall_t stall;
     double measured[4], integral[4], duty[4];
     fb_planar_t pose, twist, cmd;
 } fb_controller_t;

@@ -11,6 +11,9 @@
 #include "driver/gpio.h"
 #include "driver/i2c_master.h"
 #include "driver/rmt_rx.h"
+#include "esp_adc/adc_cali.h"
+#include "esp_adc/adc_cali_scheme.h"
+#include "esp_adc/adc_oneshot.h"
 #include "esp_log.h"
 #include "esp_rom_sys.h"
 #include "esp_timer.h"
@@ -273,11 +276,70 @@ static void display_poll(const fb_panel_input_t* input) {
     }
 }
 
+static adc_oneshot_unit_handle_t s_adc;
+static adc_cali_handle_t s_cal;
+static adc_channel_t s_channel;
+
+/** \brief           The sensing task owns this ADC unit for its lifetime. */
+static bool supply_open(void) {
+    adc_unit_t unit;
+    if (adc_oneshot_io_to_channel(SUPPLY_PIN, &unit, &s_channel) != ESP_OK)
+        return false;
+    adc_oneshot_unit_init_cfg_t init = {.unit_id = unit};
+    if (adc_oneshot_new_unit(&init, &s_adc) != ESP_OK)
+        return false;
+    adc_oneshot_chan_cfg_t config = {.atten = ADC_ATTEN_DB_12,
+                                     .bitwidth = ADC_BITWIDTH_DEFAULT};
+    adc_cali_curve_fitting_config_t cal = {.unit_id = unit,
+                                           .chan = s_channel,
+                                           .atten = config.atten,
+                                           .bitwidth = config.bitwidth};
+    if (adc_oneshot_config_channel(s_adc, s_channel, &config) != ESP_OK ||
+        adc_cali_create_scheme_curve_fitting(&cal, &s_cal) != ESP_OK) {
+        if (adc_oneshot_del_unit(s_adc) != ESP_OK)
+            ESP_LOGW("supply", "ADC release failed");
+        return false;
+    }
+    return true;
+}
+
+/** \brief           Reject isolated spikes. Radio timeouts never renew age. */
+static void supply_poll(fb_readings_t* r) {
+    static uint64_t s_since;
+    int sum = 0, lo = 4096, hi = 0;
+    uint64_t now = esp_timer_get_time();
+    for (int i = 0; i < 3; ++i) {
+        int raw, mv;
+        if (adc_oneshot_read(s_adc, s_channel, &raw) != ESP_OK || raw < 0 ||
+            raw >= 4095 || adc_cali_raw_to_voltage(s_cal, raw, &mv) != ESP_OK ||
+            mv < 0 || mv > 3200)
+            return;
+        lo = mv < lo ? mv : lo;
+        hi = mv > hi ? mv : hi;
+        sum += mv;
+    }
+    /* Reference divider 5.02. Require 100 ms of stable external power.
+     * Drop qualification on the first low median or a sampling gap. */
+    r->supply_mv = (uint32_t)(sum - lo - hi) * 502u / 100u;
+    if (!r->supply_us || now < r->supply_us ||
+        now - r->supply_us >= FB_SUPPLY_STALE_US)
+        s_since = 0;
+    r->supply_us = now;
+    if (r->supply_mv < FB_SUPPLY_MIN_MV)
+        s_since = 0;
+    else if (!s_since)
+        s_since = now;
+    r->supply_ready = s_since && now - s_since >= 100000;
+}
+
 /** \brief           Only this task schedules the shared I2C bus at runtime. */
 static void sense_task(void* ctx) {
     (void)ctx;
     fb_panel_input_t input = {0};
     fb_readings_t r = {.imu_status = FB_NO_DEVICE, .range_m = NAN};
+    bool supply = supply_open();
+    if (!supply)
+        ESP_LOGW("supply", "ADC unavailable");
     bool sonar = sonar_open();
     r.sonar_status = sonar ? FB_NOT_READY : FB_BUS_ERROR;
     TickType_t tick = xTaskGetTickCount();
@@ -287,6 +349,8 @@ static void sense_task(void* ctx) {
         if (sonar) {
             sonar = sonar_poll(&r, esp_timer_get_time());
         }
+        if (supply)
+            supply_poll(&r);
         s_read_panel(&input);
         int high = input.state == FB_RUN ||
                    (now / (input.state == FB_FAULT ? 100000 : 500000)) % 2;
@@ -342,6 +406,11 @@ void fb_sensors_get(fb_readings_t* out) {
         return;
     }
     uint64_t now = esp_timer_get_time();
+    if (!out->supply_us || now < out->supply_us ||
+        now - out->supply_us >= FB_SUPPLY_STALE_US) {
+        out->supply_mv = 0;
+        out->supply_ready = false;
+    }
     out->imu_status =
         fb_sample_status(out->imu_status, out->imu_us, now, 50000);
     out->sonar_status =

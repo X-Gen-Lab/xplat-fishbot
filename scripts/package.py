@@ -147,6 +147,35 @@ def check_ros(path, log):
         require(name in versions and f"{name} {versions[name]}" in lines, f"wrong ROS runtime: {name}")
 
 
+# Independent checklist for the full run in tests/mobile/browser.py.
+BROWSER_SCENARIOS = (
+    "chromium portrait, landscape, small screen",
+    "chromium custom speed and 62% ceiling confirmed by C worker",
+    "Chromium real touch move, pointer isolation, release to idle",
+    "Chromium reverse, touchCancel",
+    "chromium mecanum lateral, blur revocation",
+    "chromium independent rotation, software stop",
+    "chromium monitor, local capability, diagnostics and reconnect",
+    "desktop, dual client isolation, pagehide",
+    "observe-only control interlock",
+    "latched fault feedback",
+    "invalid virtual sensors",
+    "virtual differential arc",
+    "webkit portrait, landscape, small screen",
+    "webkit custom speed and 62% ceiling confirmed by C worker",
+    "WebKit touch release and continuous pointer",
+    "webkit mecanum lateral, blur revocation",
+    "webkit independent rotation, software stop",
+    "webkit monitor, local capability, diagnostics and reconnect",
+)
+
+
+def check_browser(text):
+    passed = [line[5:] for line in text.splitlines() if line.startswith("PASS ")]
+    require(passed[-2:] == [f"{len(BROWSER_SCENARIOS)} browser scenarios", "mobile browser matrix"]
+            and sorted(passed[:-2]) == sorted(BROWSER_SCENARIOS), "partial browser matrix")
+
+
 def validate(evidence, current, records):
     """Check internal consistency of a local run. This is not a signature."""
     index = evidence / "checks.json"
@@ -208,8 +237,7 @@ def validate(evidence, current, records):
                         text.count("PASS motion ") == 5 and text.count("PASS fault ") == 5,
                         "missing mobile motion, reconnect or fault results")
             if key == "browser":
-                require(re.search(r"(?m)^PASS [1-9][0-9]+ browser scenarios$", text)
-                        and "virtual differential arc" in text and "PASS 16 browser scenarios" in text, "partial browser matrix")
+                check_browser(text)
             if key == "gateway":
                 require("PASS ROS teleop excluded between claim and ARM" in text and
                         "PASS mobile live occupancy grid" in text and

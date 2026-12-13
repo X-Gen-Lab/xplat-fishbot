@@ -94,7 +94,18 @@ async function drive(browser,name) {
         if (width!==390) await snap('viewport-'+width);
     }
     ok(name+' portrait, landscape, small screen');
+    await tap('[data-page=options]');
+    assert.equal(await page.locator('#duty-scale').getAttribute('max'),'100');
+    await page.locator('#speed-scale').fill('42');
+    await page.locator('#duty-scale').fill('62');
+    assert.match(await page.locator('#speed-hint').innerText(),/7\.6 cm\/s/);
+    assert.equal(await page.locator('#duty-pct').innerText(),'62%');
+    assert.ok(!sent.some(m=>['CLAIM_CONTROL','ARM','DRIVE'].includes(m.type)));
+    await tap('[data-page=drive]');
     await arm();
+    assert.equal(sent.find(m=>m.type==='ARM').duty_pct,62);
+    assert.equal(frames.at(-1).duty_limit_pct,62);
+    ok(name+' custom speed and 62% ceiling confirmed by C worker');
     const a=await joystick();
     if (cdp) {
         const tp = (x,y,id=1) => ({x,y,id});
@@ -164,7 +175,11 @@ async function drive(browser,name) {
     await tap('[data-page=nav]');
     await page.locator('#nav-none').waitFor();
     await tap('[data-page=options]');
+    await tap('#reset-drive');
+    assert.equal(await page.locator('#speed-pct').innerText(),'30%');
+    assert.equal(await page.locator('#duty-pct').innerText(),'100%');
     await tap('#theme');
+    await wait(200);
     await snap('settings');
     const downloaded=page.waitForEvent('download');
     await tap('#export');
@@ -216,6 +231,12 @@ async function modes(browser) {
         await a.page.touchscreen.tap(r.x+r.width/2,r.y+14);
         assert.ok(!a.sent.some(m=>['CLAIM_CONTROL','ARM','DRIVE'].includes(m.type)));
         await a.snap('protected');
+        await a.page.locator('[data-page=options]').tap();
+        await a.page.locator('#duty-scale').fill('64');
+        await a.page.locator('#speed-scale').fill('81');
+        assert.match(await a.page.locator('#drive-prefs').innerText(),/只读/);
+        assert.ok(!a.sent.some(m=>['CLAIM_CONTROL','ARM','DRIVE'].includes(m.type)));
+        await a.snap('settings');
         await a.page.locator('[data-page=readings]').tap();
         await a.page.locator('#mapping').waitFor();
         assert.deepEqual(await a.page.locator('.plot b').allTextContents(),['M1','M2','M3','M4']);

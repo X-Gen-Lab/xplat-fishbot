@@ -12,6 +12,7 @@ from ci_impact import select, changes, verify
 from firmware import RECORD, development_stage, digest, files, identity
 from image_check import check_mobile_timers
 from layout import require
+from package import BROWSER_SCENARIOS, check_browser
 from ros_processes import confirmed, fresh_after, observe
 
 
@@ -71,6 +72,24 @@ def reject(fn, *args):
     except ValueError:
         return
     raise AssertionError(f"expected rejection: {fn.__name__}")
+
+
+def test_browser_receipt():
+    require(len(set(BROWSER_SCENARIOS)) == 18, "expected 18 distinct scenarios")
+    cases = [f"PASS {name}" for name in BROWSER_SCENARIOS]
+    summary = ["PASS 18 browser scenarios", "PASS mobile browser matrix"]
+    check_browser("\n".join(["npm run e2e", *cases, *summary]))
+    old = [line for line in cases if "62% ceiling" not in line]
+    require(len(old) == 16, "expected two speed checks")
+    reject(check_browser, "\n".join([*old, "PASS 16 browser scenarios", summary[-1]]))
+    reject(check_browser, "\n".join([*cases, "PASS 16 browser scenarios", summary[-1]]))
+    reject(check_browser, "\n".join([*cases, *summary, *summary]))
+    reject(check_browser, "\n".join([*cases, summary[0]]))
+    for i in range(len(cases)):
+        others = cases[:i] + cases[i+1:]
+        reject(check_browser, "\n".join([*others, *summary]))
+        reject(check_browser, "\n".join([*others, others[0], *summary]))
+    print("PASS browser receipt, missing or duplicate scenarios and stale totals")
 
 
 def test_mobile_timers():
@@ -176,5 +195,6 @@ if __name__ == "__main__":
     test_impact()
     test_matrix()
     test_mobile_timers()
+    test_browser_receipt()
     test_feedback()
     print("PASS source refresh, cache integrity, tool/message invalidation and CI impact")

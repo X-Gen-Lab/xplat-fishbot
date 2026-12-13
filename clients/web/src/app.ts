@@ -1,6 +1,6 @@
 import {Robot} from './client.ts';
 import {Chart, disable, el, monitor, num, reasons, record, rows, text, wheels} from './display.ts';
-import {deviceStatus, velocity} from './model.ts';
+import {deviceStatus, dutyAvailable, velocity} from './model.ts';
 import type {Point, Vector} from './model.ts';
 
 const chart = new Chart();
@@ -12,6 +12,44 @@ const field = (name:string) => el<HTMLInputElement>(name);
 const theme = matchMedia('(prefers-color-scheme: dark)');
 let page = 'drive';
 let ratio = .3;
+let duty: number | undefined;
+let profile = '';
+let temporary = false;
+function preferences() {
+    const info = bot.info;
+    const key = info ? 'fishbot.drive.' + JSON.stringify([info.mode, info.name, info.max_duty_pct]) : '';
+    if (key === profile) return;
+    profile = key;
+    ratio = .3;
+    duty = info?.max_duty_pct;
+    temporary = false;
+    if (!info) return;
+    try {
+        const saved = JSON.parse(localStorage.getItem(key) || 'null');
+        if (!saved || !dutyAvailable(saved.speed)) return;
+        if (duty !== undefined) {
+            if (!dutyAvailable(saved.duty) || saved.duty > duty) return;
+            duty = saved.duty;
+        }
+        ratio = saved.speed / 100;
+    } catch { temporary = true; }
+}
+function locked() {
+    return !bot.info || !!bot.lease || bot.waiting('CLAIM_CONTROL') || bot.waiting('ARM');
+}
+function tune(speed: number, cap: number | undefined) {
+    if (locked() || !dutyAvailable(speed)) return;
+    const max = bot.info?.max_duty_pct;
+    if (max === undefined ? cap !== undefined : !dutyAvailable(cap) || cap > max) return;
+    ratio = speed / 100;
+    duty = cap;
+    try { localStorage.setItem(profile, JSON.stringify({speed, duty})); temporary = false; }
+    catch { temporary = true; }
+    render();
+}
+field('speed-scale').oninput = () => tune(field('speed-scale').valueAsNumber, duty);
+field('duty-scale').oninput = () => tune(Math.round(ratio * 100), field('duty-scale').valueAsNumber);
+el('reset-drive').onclick = () => tune(30, bot.info?.max_duty_pct);
 let omniChoice: boolean | undefined;
 const useOmni = () => !!bot.info?.mecanum && (omniChoice ?? true);
 let stick: Point = [0,0], turn: number | null = null;
@@ -73,7 +111,7 @@ function openPage(next:string) {
     render();
 }
 for (const b of pageButtons) b.onclick = () => openPage(b.dataset.page!);
-for (const b of speedButtons) b.onclick = () => { ratio = Number(b.dataset.ratio); render(); };
+for (const b of speedButtons) b.onclick = () => tune(Number(b.dataset.ratio) * 100, duty);
 for (const b of modelButtons) b.onclick = () => { omniChoice = b.dataset.model === 'omni'; render(); };
 el('connection').onclick = () => openPage('device');
 el('connect').onclick = () => {
@@ -84,7 +122,7 @@ el('connect').onclick = () => {
 };
 el('claim').onclick = () => {
     if (!bot.connected || !bot.authorized) openPage('device');
-    else if (bot.canArm) bot.arm();
+    else if (bot.canArm) bot.arm(duty);
     else if (bot.lease) bot.release();
     else bot.claim();
 };
@@ -115,7 +153,10 @@ el('pair').onsubmit = e => {
     e.preventDefault();
     const key = field('key').value;
     field('key').value = '';
-    if (!supported(key) || key.length < 16) bot.warn('请输入 16 到 64 位有效配对密钥');
+    if (bot.localPair) {
+        if (/^[0-9]{8}$/.test(key)) bot.auth(key);
+        else bot.warn('请输入车板屏幕上的 8 位数字');
+    } else if (!supported(key) || key.length < 16) bot.warn('请输入 16 到 64 位有效配对密钥');
     else bot.auth(key);
 };
 field('network').onchange = () => {
@@ -166,6 +207,7 @@ function showVelocity(id:string, v?: Vector | null) {
     });
 }
 function render() {
+    preferences();
     const {info:d, frame:f, lease, enabled, authorized, connected} = bot;
     const mode = d && ({host:'虚拟底盘',mobile:'Wi-Fi',hybrid:'混合模式',ros:'ROS 2'})[d.mode];
     if (!d) omniChoice = undefined;
@@ -175,7 +217,7 @@ function render() {
     el('connection').classList.toggle('live',bot.live);
     text('online', bot.linking ? '连接中' : !connected ? '未连接' : bot.live ? '已连接' : '等待反馈');
     text('name',d?.name || 'FishBot');
-    text('mode',mode);
+    text('mode',bot.localPair ? '现场手动 · 未标定' : mode);
     text('rtt',bot.rtt == null || !bot.live ? '— ms' : bot.rtt + ' ms');
     text('state',f?.state || (d ? 'STALE' : '—'));
     el('state').className = f?.faults ? 'fault' : bot.live ? 'active' : '';
@@ -184,14 +226,20 @@ function render() {
     text('message',bot.message);
     const failed = bot.feedback?.faults;
     el('fault').hidden = !failed;
-    if (failed) text('fault','锁存故障 · ' + (reasons[bot.feedback!.reason] || bot.feedback!.reason)
-        + ' · ' + (f?.disabled ? '软件关断已确认' : '关断未确认'));
+    if (failed) {
+        const fault = bot.feedback!;
+        const detail = fault.reason === 8 && fault.stall
+            ? 'F008 · M'+fault.failed_wheel+' · '+num(fault.stall.pwm_pct,1)+'% · '
+                +fault.stall.ms+' ms 无同向反馈 · '+num(fault.stall.input_v,2)+' V'
+            : reasons[fault.reason] || fault.reason;
+        text('fault','锁存故障 · ' + detail + ' · ' + (f?.disabled ? '软件关断已确认' : '关断未确认'));
+    }
     disable('stop-button',!authorized || !stop);
     disable('nav-stop',!authorized || !stop);
 
     if (page === 'drive') {
         for (const b of speedButtons) {
-            b.disabled = !!lease;
+            b.disabled = locked();
             b.setAttribute('aria-pressed',String(ratio === Number(b.dataset.ratio)));
         }
         for (const b of modelButtons) {
@@ -199,36 +247,54 @@ function render() {
             b.setAttribute('aria-pressed',String(useOmni() === (b.dataset.model === 'omni')));
         }
         for (const key of ['turn','stick']) el(key).setAttribute('aria-disabled',String(!enabled));
-        text('cycle', f && '轮速 m/s · #' + f.cycle);
+        text('cycle', f && (f.manual ? '估算轮速' : '轮速') + ' m/s · #' + f.cycle);
         wheels(f);
         showVelocity('intent',f && !observe && (enabled || f.owner === 'NONE') ? bot.intent : null);
         showVelocity('actual',f?.twist);
         const owner = f ? (f.mine ? '本机持有控制权' : f.owner === 'NONE' ? '控制权空闲' : '控制方 '+f.owner) : '控制权未知';
         text('owner',owner);
-        text('disabled',!f ? '关断状态未知' : f.disabled ? '软件关断已确认' : '软件关断未确认');
+        const powerMissing = f?.manual && !f.supply_ready;
+        const voltage = f?.battery_v == null ? '电压未知' : num(f.battery_v,2)+' V';
+        const waitingWheels = [1,2,3,4].filter(i => (f?.no_progress || 0) & (1 << (i-1)))
+            .map(i => 'M'+i).join(' ');
+        text('disabled',!f ? '关断状态未知' : powerMissing && f.disabled ? voltage+' · 未就绪' :
+            f.disabled ? '软件关断已确认' :
+            enabled && f.duty_limit_pct ? '占空比上限 ' + f.duty_limit_pct + '%' : '软件关断未确认');
         const waiting = bot.waiting('ARM') || bot.waiting('CLAIM_CONTROL') || bot.waiting('RELEASE')
             || (!!lease && !bot.canArm && !enabled);
         const needsAuth = d && !authorized && !observe;
         text('claim',!connected ? '连接设备' : needsAuth ? '前往认证' : observe ? '仅可观测' :
+            powerMissing && !lease ? '等待电机供电' :
             waiting ? '等待确认' : bot.canArm ? '申请运动许可' : lease ? '释放控制权' : '申请控制权');
         disable('claim',connected && !needsAuth && (waiting || !lease && !bot.canClaim));
         text('guidance', !f ? '等待有效反馈' : observe ? (unsigned ? '硬件未签收，禁止运动' : '只读连接，禁止运动') :
+            f.faults ? '故障锁存，禁止远程解除' :
+            powerMissing ? voltage+' · 请检查底盘电池与独立开关' :
+            waitingWheels ? waitingWheels+' 无同向反馈，请松手检查' :
+            needsAuth && bot.localPair ? '点击前往认证，输入车板屏幕上的 8 位配对码' :
             enabled ? '松手即撤销许可 · 软件停止不能替代急停' :
-            f.faults ? '故障锁存，禁止远程解除' : f.mine ? '等待底盘确认后再推摇杆' :
+            f.mine ? '等待底盘确认后再推摇杆' :
             f.owner !== 'NONE' ? '控制权已占用' : !f.stationary ? '等待静止与关断确认' :
-            '先申请控制权，再申请运动许可');
+            '速度 ' + Math.round(ratio * 100) + '% · 先申请控制权，再申请运动许可');
     } else if (page === 'device') {
         text('connect',connected ? '断开连接' : '重新连接');
         rows('device-info',{'设备名称':d?.name,'地址':location.host,'运行模式':mode,
             '网络':d?.network,'版本':d?.firmware,'移动协议':d && 'v1',
-            '通道':d && (location.protocol === 'https:' ? 'WSS' : 'WS · 隔离开发')});
+            '通道':d && (bot.localPair ? 'WS · 热点直连，应用层未加密' :
+                location.protocol === 'https:' ? 'WSS' : 'WS · 隔离开发')});
         rows('capabilities',{'控制方式':d && (d.mecanum ? '差速映射、麦轮' : '差速'),
             '地图服务':d && (d.navigation ? '支持' : '不支持'),
             '软件验证':'未取得放行结论',
             '硬件签收':status,
             '认证':d && (authorized ? d.auth_required ? '已认证' : '回环会话' : '未认证')});
-        el('pair').hidden = !d || authorized || !bot.secure;
-        text('auth-hint', d && !authorized && !bot.secure ? '请使用已建立信任的 HTTPS 页面进行认证。' :
+        el('pair').hidden = !d || authorized || (!bot.secure && !bot.localPair);
+        text('key-label',bot.localPair ? '车板配对码' : '设备配对密钥');
+        field('key').inputMode = bot.localPair ? 'numeric' : 'text';
+        field('key').maxLength = bot.localPair ? 8 : 64;
+        text('auth-hint', bot.localPair ? (authorized ? '已配对。返回控制页申请控制权。' :
+            '输入车板小屏 PIN 页的 8 位数字。配对成功后会换码。') :
+            d?.manual ? '请在专用热点下打开 http://192.168.4.1/ 配对。' :
+            d && !authorized && !bot.secure ? '请使用已建立信任的 HTTPS 页面进行认证。' :
             '连接与认证不会自动获得运动许可。');
     } else if (page === 'readings') {
         wheels(f);
@@ -243,6 +309,22 @@ function render() {
             disable('cancel',!lease || bot.waiting('NAV_CANCEL'));
         } else text('nav-status','不可用');
     } else if (page === 'options') {
+        const speed = Math.round(ratio * 100);
+        field('speed-scale').value = String(speed);
+        text('speed-pct',speed + '%');
+        text('speed-hint',d ? '满推目标 ' + (d.linear * ratio * 100).toFixed(1) + ' cm/s · 转向 '
+            + (d.yaw * ratio).toFixed(2) + ' rad/s' : '等待设备报告速度范围');
+        el('duty-control').hidden = duty === undefined;
+        if (duty !== undefined && d) {
+            field('duty-scale').max = String(d.max_duty_pct);
+            field('duty-scale').value = String(duty);
+            text('duty-pct',duty + '%');
+            text('duty-hint','可调 1–' + d.max_duty_pct + '% · 控制器根据轮速自动调节输出');
+        }
+        for (const id of ['speed-scale','duty-scale','reset-drive']) disable(id,locked());
+        text('drive-prefs',!d ? '请先连接设备。' : locked() ? '请先释放控制权。' :
+            (temporary ? '仅本次有效。' : '偏好保存在本机浏览器。') +
+            (observe ? '设备只读，调整不会驱动电机。' : '下次手动驾驶时生效，调整不会启动车轮。'));
         rows('product',{'名称':d?.name,'固件':d?.firmware,'网络模式':d?.network,
             '配置版本':d?.config_version, '平移上限 m/s':d?.linear,'偏航上限 rad/s':d?.yaw});
         const quality = !f || bot.rtt == null ? '无有效样本'

@@ -47,6 +47,8 @@ def test(root):
          "indirect include"),
         ("ports/esp_idf/drive.c", "#include", '#include "app.h"\n#include',
          "port depends"),
+        ("src/app/control_loop.c", "#include",
+         '#include "esp_adc/adc_oneshot.h"\n#include', "foreign include"),
         ("integrations/microros/main/session.c", "#include",
          '#include "driver/gpio.h"\n#include', "communication accesses"),
         ("integrations/mobile/mobile.c", "#include",

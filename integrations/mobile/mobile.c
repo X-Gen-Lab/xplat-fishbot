@@ -45,6 +45,8 @@ static const char* const s_states[] = {"BOOT", "IDLE", "ARMED",
 
 /** \brief           Select exactly one local or DDS value boundary. */
 static bool submit(const fb_mailbox_t* m) {
+    if (s_options->radio_submit && !m->revoke)
+        return s_options->radio_submit(m);
     return s_options->submit ? s_options->submit(m) : fb_mobile_submit(m);
 }
 
@@ -94,6 +96,30 @@ static ticket_t issue(client_t* peer) {
     return ticket;
 }
 
+/** \brief           Match the local worker and the provisioned AP adapter. */
+static bool manual(const fb_control_snapshot_t* s) {
+    const fb_mobile_options_t* o = s_options;
+    return s->local_manual && !s->commissioned && s->channel_mask == 15 &&
+           o->motion && o->mecanum && o->radio_submit && o->pair_once &&
+           !o->key && !o->local && !o->simulated && !o->submit &&
+           !o->navigation && !o->configure && !strcmp(o->mode, "mobile") &&
+           !strcmp(o->network, "SoftAP");
+}
+
+/** \brief           Limited local authority never extends to a gateway. */
+static bool can_drive(const fb_control_snapshot_t* s) {
+    if (s_options->pair_once)
+        return manual(s);
+    return s_options->motion && s->commissioned &&
+           (s_options->submit || s->channel_mask == 15);
+}
+
+/** \brief           Keep capability independent of live supply readiness. */
+static bool powered(const fb_control_snapshot_t* s) {
+    return !s_options->pair_once ||
+           (s->supply_ready && s->supply_mv >= FB_SUPPLY_MIN_MV);
+}
+
 /** \brief           Refresh ownership from a completed worker sample. */
 static bool observe(uint64_t now, fb_control_snapshot_t* s, fb_readings_t* r) {
     bool fresh = now && now >= s_now && now < UINT64_MAX - 5000000 &&
@@ -117,8 +143,8 @@ static bool observe(uint64_t now, fb_control_snapshot_t* s, fb_readings_t* r) {
     lease_t* l = &s_lease;
     if (!l->client)
         return fresh;
-    bool lost =
-        !fresh || !s->commissioned || s->state == FB_FAULT || now >= l->expires;
+    bool lost = !fresh || !can_drive(s) || !powered(s) ||
+                s->state == FB_FAULT || now >= l->expires;
     if (l->navigation) {
         lost |= !s_options->navigating() || s->session != l->session;
     } else if (l->request) {
@@ -159,6 +185,8 @@ static bool ready(const fb_control_snapshot_t* c) {
 
 /** \brief           Match a provisioned application key in bounded time. */
 static bool paired(const char* input) {
+    if (s_options->pair_once)
+        return s_options->pair_once(input);
     const char* key = s_options->key;
     if (!key || strlen(key) < 16 || strlen(key) > 64)
         return false;
@@ -252,6 +280,13 @@ static const char* apply(client_t* p, const fb_command_t* cmd,
     if (cmd->op == FB_ARM) {
         if (!ready(s) || s->request_id == UINT64_MAX)
             return "NOT_READY";
+        if (cmd->duty_pct) {
+            if (s_options->submit)
+                return "UNAVAILABLE";
+            if (cmd->duty_pct / 100.0 > s_board_profile.max_duty)
+                return "LIMIT";
+            msg.arm_duty_pct = cmd->duty_pct;
+        }
         r.token = s->idle_token;
         r.seq = s->request_id >= s_now ? s->request_id + 1 : s_now;
         msg.has_enable = true;
@@ -326,8 +361,10 @@ static const char* handle(client_t* p, const fb_command_t* cmd,
         return "STALE";
     if (cmd->op == FB_CONFIG)
         return configure(cmd, s);
-    if (!s_options->motion || !s->commissioned)
+    if (!can_drive(s))
         return "OBSERVE_ONLY";
+    if (!powered(s))
+        return "POWER";
     const char* error = apply(p, cmd, s);
     if (error && s_lease.client == p && cmd->op == FB_DRIVE)
         withdraw();
@@ -370,19 +407,22 @@ static void stamp(writer_t* w, client_t* p) {
 }
 
 /** \brief           Options and their safe ASCII identifiers belong to port. */
-static void info(writer_t* w, client_t* peer, bool commissioned) {
+static void info(writer_t* w, client_t* peer, const fb_control_snapshot_t* s) {
     const fb_mobile_options_t* o = s_options;
     add(w,
         ",\"name\":\"%s\",\"mode\":\"%s\",\"network\":\"%s\","
         "\"firmware\":\"4.0.0\",\"auth_required\":%s,\"authenticated\":%s,"
-        "\"motion\":%s,\"commissioned\":%s,\"mecanum\":%s,"
+        "\"motion\":%s,\"commissioned\":%s,\"manual\":%s,\"mecanum\":%s,"
         "\"navigation\":%s,\"configurable\":%s,\"config_version\":%u,"
         "\"simulated\":%s,\"linear\":%.6g,\"yaw\":%.6g",
         o->name, o->mode, o->network, bit(!o->local || o->key),
-        bit(peer->trusted), bit(o->motion && commissioned), bit(commissioned),
-        bit(o->mecanum), bit(o->navigation), bit(o->configure != NULL),
-        (unsigned)s_version, bit(o->simulated),
+        bit(peer->trusted), bit(can_drive(s)), bit(s->commissioned),
+        bit(manual(s)), bit(o->mecanum), bit(o->navigation),
+        bit(o->configure != NULL), (unsigned)s_version, bit(o->simulated),
         s_board_profile.limits.linear_mps, s_board_profile.limits.yaw_radps);
+    if (!o->submit && s_board_profile.max_duty >= .01)
+        add(w, ",\"max_duty_pct\":%u",
+            (unsigned)(100 * s_board_profile.max_duty));
 }
 
 size_t fb_mobile_frame(unsigned slot, const char* input, size_t len,
@@ -407,7 +447,7 @@ size_t fb_mobile_frame(unsigned slot, const char* input, size_t len,
     if (error)
         add(&w, ",\"code\":\"%s\"", error);
     else if (cmd.op == FB_INFO || cmd.op == FB_HELLO)
-        info(&w, p, s.commissioned);
+        info(&w, p, &s);
     else {
         add(&w, ",\"op\":\"%s\",\"lease\":%" PRIu64, cmd.type,
             s_lease.client == p ? s_lease.number : (uint64_t)0);
@@ -446,10 +486,10 @@ static void measurements(writer_t* w, const fb_control_snapshot_t* s,
     double pose[] = {s->pose.x, s->pose.y, s->pose.yaw};
     double twist[] = {s->twist.x, s->twist.y, s->twist.yaw};
     vector(w, "pose", pose, 3, s->commissioned && s->odom_valid);
-    vector(w, "twist", twist, 3, s->commissioned && s->odom_valid);
-    vector(w, "target", s->target, 4,
-           fresh && s->commissioned && !s_options->submit);
-    vector(w, "wheel", s->measured, 4, s->commissioned && s->valid == 15);
+    bool velocity = s->commissioned || manual(s);
+    vector(w, "twist", twist, 3, velocity && s->odom_valid);
+    vector(w, "target", s->target, 4, fresh && velocity && !s_options->submit);
+    vector(w, "wheel", s->measured, 4, velocity && s->valid == 15);
     vector(w, "duty", s->duty, 4,
            fresh && !s_options->submit && !s->off_failed);
     vector(w, "gyro", gyro, 3, imu);
@@ -460,9 +500,26 @@ static void measurements(writer_t* w, const fb_control_snapshot_t* s,
             (unsigned)s->counts[2], (unsigned)s->counts[3]);
     else
         add(w, "null");
-    add(w,
-        ",\"battery_v\":null,\"imu_us\":%" PRIu64 ",\"sonar_us\":%" PRIu64
-        ",\"range_m\":",
+    if (fresh && s->supply_mv)
+        add(w, ",\"battery_v\":%.3f", s->supply_mv / 1000.);
+    else
+        add(w, ",\"battery_v\":null");
+    if (s_options->pair_once) {
+        add(w,
+            ",\"supply_ready\":%s,\"supply_min_v\":%.1f,"
+            "\"no_progress\":%u,\"high_ms\":%u",
+            bit(fresh && powered(s)), FB_SUPPLY_MIN_MV / 1000., s->no_progress,
+            (unsigned)(s->high_us / 1000));
+        if (s->reason == FB_STALLED && s->stall.driven_us)
+            add(w,
+                ",\"stall\":{\"ms\":%u,\"pwm_pct\":%.1f,\"input_v\":%.3f,"
+                "\"target_mps\":%.5f}",
+                (unsigned)(s->stall.driven_us / 1000),
+                (unsigned)(fabs(s->stall.duty) * FB_DUTY_TICKS) *
+                    (100. / FB_DUTY_TICKS),
+                s->stall.supply_mv / 1000., s->stall.target_mps);
+    }
+    add(w, ",\"imu_us\":%" PRIu64 ",\"sonar_us\":%" PRIu64 ",\"range_m\":",
         r->imu_us, r->sonar_us);
     if (sonar && isfinite(r->range_m))
         add(w, "%.6g", (double)r->range_m);
@@ -499,12 +556,12 @@ size_t fb_mobile_poll(unsigned slot, uint64_t now, char* out) {
     add(&w,
         "{\"v\":1,\"type\":\"%s\",\"session\":%" PRIu64
         ",\"fresh\":%s,\"state\":\"%s\",\"reason\":%u,"
-        "\"commissioned\":%s,\"disabled\":%s,\"mine\":%s,"
+        "\"commissioned\":%s,\"manual\":%s,\"disabled\":%s,\"mine\":%s,"
         "\"owner\":\"%s\",\"lease\":%" PRIu64 ",\"ready\":%s,"
         "\"arm_epoch\":%" PRIu64 ",\"last_seq\":%" PRIu64,
         fault ? "FAULT" : "TELEMETRY", p->session, bit(fresh),
         fresh ? s_states[s.state] : "STALE", (unsigned)s.reason,
-        bit(s.commissioned), bit(s.disabled), bit(mine), owner,
+        bit(s.commissioned), bit(manual(&s)), bit(s.disabled), bit(mine), owner,
         mine ? s_lease.number : (uint64_t)0, bit(mine && ready(&s)),
         mine ? s_lease.epoch : (uint64_t)0, s.last_seq);
     add(&w,
@@ -524,6 +581,9 @@ size_t fb_mobile_poll(unsigned slot, uint64_t now, char* out) {
             s_options->largest, s_options->stack);
     add(&w, ",\"stationary\":%s,\"withdrawing\":%s",
         bit(fresh && s.stationary && s.disabled), bit(s_withdrawing));
+    if (fresh && !s_options->submit && s.arm_epoch && s.duty_limit > 0 &&
+        s.duty_limit <= s_board_profile.max_duty)
+        add(&w, ",\"duty_limit_pct\":%.6g", 100 * s.duty_limit);
     measurements(&w, &s, &r, fresh);
     if (fresh)
         stamp(&w, p);

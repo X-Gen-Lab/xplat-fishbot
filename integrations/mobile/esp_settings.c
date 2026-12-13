@@ -134,8 +134,28 @@ const fb_esp_settings_t* fb_esp_settings(nvs_handle_t nvs,
 
     /* Explicit dev mode is restricted to AP and has no pairing capability. */
     uint8_t dev = 0;
-    s_config.secure =
-        !s_config.ap || nvs_get_u8(nvs, "dev_http", &dev) != ESP_OK || dev != 1;
+    esp_err_t dev_result = nvs_get_u8(nvs, "dev_http", &dev);
+    uint64_t bound = 0;
+    esp_err_t grant = nvs_get_u64(nvs, "manual_ap", &bound);
+    s_config.local_manual = false;
+    if (grant != ESP_ERR_NVS_NOT_FOUND) {
+#ifdef FISHBOT_ROS
+        return NULL;
+#else
+        /* Separate USB-only provisioning. A dev AP, a recovery AP and a
+         * profile restored on another board do not inherit this grant. */
+        uint64_t expected = 0x4d01u;
+        for (unsigned i = 0; i < sizeof mac; ++i)
+            expected = (expected << 8) | mac[i];
+        if (grant != ESP_OK || dev_result != ESP_ERR_NVS_NOT_FOUND ||
+            !s_config.ap || fallback || !s_config.recovery ||
+            s_config.version != 1 || bound != expected)
+            return NULL;
+        s_config.local_manual = true;
+#endif
+    }
+    s_config.secure = !s_config.local_manual &&
+                      (!s_config.ap || dev_result != ESP_OK || dev != 1);
     n = sizeof s_config.pairing;
     if (s_config.secure &&
         nvs_get_str(nvs, "pair_key", s_config.pairing, &n) == ESP_OK &&

@@ -6,6 +6,7 @@ export interface Info {
     mode: 'host' | 'mobile' | 'hybrid' | 'ros';
     network: string;
     commissioned: boolean;
+    manual?: boolean;
     simulated: boolean;
     motion: boolean;
     auth_required: boolean;
@@ -16,20 +17,38 @@ export interface Info {
     config_version: number;
     linear: number;
     yaw: number;
+    max_duty_pct?: number;
+}
+
+export function dutyAvailable(value: unknown): value is number {
+    return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 100;
+}
+
+export function dutyMatches(requested: number | undefined, actual: number | undefined) {
+    return requested === undefined || (dutyAvailable(requested) && actual === requested);
+}
+
+export function localManual(d: Info | null) {
+    return d?.manual === true && d.motion === true && d.commissioned === false
+        && d.mode === 'mobile' && d.network === 'SoftAP' && d.auth_required === true
+        && d.mecanum === true && d.simulated === false && d.navigation === false
+        && d.configurable === false;
 }
 
 export function deviceStatus(d: Info | null, f: Feedback | null) {
     const unsigned = !d?.commissioned || f?.commissioned === false;
+    const manual = localManual(d) && (!f || f.manual === true && f.commissioned === false);
     return {
-        observe: !!d && (!d.motion || unsigned),
+        observe: !!d && (!d.motion || unsigned && !manual),
         unsigned,
         stop: !!d && (d.mode !== 'ros' || d.navigation),
         status: !d ? null : d.simulated ? '虚拟对象 · 实物未验证' :
-            unsigned ? '未签收' : '设备报告已签收'
+            manual ? '现场手动 · 未标定' : unsigned ? '未签收' : '设备报告已签收'
     };
 }
 
 export interface Feedback {
+    manual?: boolean;
     state: 'BOOT' | 'IDLE' | 'ARMED' | 'RUN' | 'STOP' | 'FAULT';
     reason: number;
     fresh: boolean;
@@ -55,6 +74,7 @@ export interface Feedback {
     target: number[] | null;
     wheel: number[] | null;
     duty: number[] | null;
+    duty_limit_pct?: number;
     counts: number[] | null;
     twist: Vector | null;
     pose: Vector | null;
@@ -62,6 +82,11 @@ export interface Feedback {
     accel: Vector | null;
     range_m: number | null;
     battery_v: number | null;
+    supply_ready?: boolean;
+    supply_min_v?: number;
+    no_progress?: number;
+    high_ms?: number;
+    stall?: {ms:number, pwm_pct:number, input_v:number, target_mps:number};
     imu_us: number;
     sonar_us: number;
     heap: number | null;
@@ -129,9 +154,10 @@ export function toPixel(g: Grid, x: number, y: number): Point {
 }
 
 export function stamp(session: number, lease: number, epoch: number,
-                      frame: Feedback | null): boolean {
+                      frame: Feedback | null, manual = false): boolean {
     return !!(safeNumber(session) && safeNumber(lease) && safeNumber(epoch)
         && frame?.mine === true && frame.lease === lease && frame.arm_epoch === epoch
-        && frame.fresh === true && frame.commissioned === true && !frame.faults
+        && frame.fresh === true && !frame.faults
+        && (manual ? frame.manual === true && frame.commissioned === false : frame.commissioned === true)
         && (frame.state === 'ARMED' || frame.state === 'RUN'));
 }

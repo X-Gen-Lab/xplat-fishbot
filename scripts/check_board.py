@@ -17,6 +17,7 @@ TABLE = {
     "m3-in1": 8, "m3-in2": 3, "m3-p3": 20, "m3-p4": 19,
     "m4-in1": 46, "m4-in2": 9, "m4-p3": 10, "m4-p4": 11,
     "imu.sda": 12, "imu.scl": 13, "status-led": 48, "sonar.trig": 21, "sonar.echo": 47,
+    "supply.sense": 14,
 }
 
 
@@ -55,7 +56,7 @@ def signals_of(plan):
             require(claims[pin] == {"owner": "board.fishbot-4wd." + key, "policy": "reserved"}, key)
             signals[key] = plan["hardware"]["soc"]["pins"][pin]
     for pin, rec in claims.items():
-        if rec.get("owner") in ("sonar.trig", "sonar.echo"):
+        if rec.get("owner") in ("sonar.trig", "sonar.echo", "supply.sense"):
             signals[rec["owner"]] = plan["hardware"]["soc"]["pins"][pin]
     for wire, pin in devices["imu-bus"]["pins"].items():
         signals["imu." + wire] = pin
@@ -86,7 +87,7 @@ def verify(plan):
             and "xp_device_status_led = {48UL, 1UL}" in source, "生成的 C 绑定不符")
     require(plan["hardware"]["board"]["routes"]["console"]["pins"] ==
             {"tx": "gpio.GPIO43", "rx": "gpio.GPIO44"}, "UART0 引脚顺序不符")
-    print("PASS 21 个功能信号，另计 UART0 43/44，I2C 和 LED 静态绑定，PCNT 4/4，RMT RX 1/4", flush=True)
+    print("PASS 22 个功能信号，另计 UART0 43/44，I2C 和 LED 静态绑定，PCNT 4/4，RMT RX 1/4", flush=True)
 
 
 def run_board(cli):
@@ -103,8 +104,8 @@ def run_board(cli):
                 compare(swapped)
             except ValueError:
                 count += 1
-        require(count == 210, "未能发现全部换位")
-        print("PASS 独立信号表检测到 210 种两两互换（内存测试）", flush=True)
+        require(count == 231, "未能发现全部换位")
+        print("PASS 独立信号表检测到 231 种两两互换（内存测试）", flush=True)
         sample = work / "copy"
         sample.mkdir()
         for path in FROZEN:
@@ -129,7 +130,8 @@ def run_board(cli):
 
         test("console", ("missing ESP-IDF console route",), change=lambda h, b: b.pop("console"))
         test("wrong", ("differs from target",), change=lambda h, b: b.update(revision="other"))
-        for pad, owner, key in [(17, "gateway", "m2-p3"), (18, "imu.text", "m2-p4"),
+        for pad, owner, key in [(14, "extra-sense", "supply.sense"),
+                                (17, "gateway", "m2-p3"), (18, "imu.text", "m2-p4"),
                                 (19, "usb", "m3-p4"), (20, "usb", "m3-p3"), (43, "extra", "target.")]:
             pin = "gpio.GPIO" + str(pad)
             test(f"conflict-{pad}", (pin, owner, key, "conflicts with"), claim={"resource": pin, "owner": owner})

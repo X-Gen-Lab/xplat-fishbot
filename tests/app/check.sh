@@ -23,13 +23,14 @@ from pathlib import Path
 for name in json.loads(Path("src/component.json").read_text())["sources"]:
     print("src/" + name)
 ')
-for mode in local ros; do
+for mode in local ros mobile; do
     defs=()
     if [[ $mode = ros ]]; then defs=(-DFISHBOT_ROS=1); fi
+    if [[ $mode = mobile ]]; then defs=(-DFISHBOT_MOBILE=1); fi
     gcc "${flags[@]}" "${defs[@]}" -I"$work" -Itests/app -Iports/esp_idf/include \
         "${sources[@]}" components/control/{control,estimate}.c \
         components/motion/motion.c tests/app/startup_test.c -lm -o "$work/$mode"
-    for fault in none drive close i2c gpio prepare sensors worker cleanup \
+    for fault in none observe usb drive close i2c gpio prepare sensors worker cleanup \
                  timer-create timer-start timer-delete skipped timeout \
                  off partial cycle-wrap publish-late late-rewind copy-late copy-rewind; do
         "$work/$mode" "$fault"

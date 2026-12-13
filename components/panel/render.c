@@ -313,6 +313,15 @@ static void link_page(fb_frame_t f, const fb_view_t* v) {
     const fb_link_t* l = &i->link;
     bool local = l->state == FB_LINK_LOCAL;
     if (i->web.available) {
+        if (i->web.pin) {
+            char digits[12];
+            snprintf(digits, sizeof digits, "%lu", (unsigned long)i->web.pin);
+            header(f, "LOCAL AP", "PIN");
+            center(f, 15, i->web.address, 1);
+            center(f, 28, digits, 2);
+            stripe(f, 51, "MANUAL / UNCAL");
+            return;
+        }
         header(f, i->web.ap ? "WIFI AP" : "WIFI STA",
                i->web.secure ? "HTTPS" : "DEV HTTP");
         center(f, 15, i->web.name, 1);

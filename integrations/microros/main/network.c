@@ -22,6 +22,7 @@
 #include "nvs_flash.h"
 #ifdef FISHBOT_MOBILE
 #include "esp_mobile.h"
+#include "esp_random.h"
 #include <stdio.h>
 #include <string.h>
 #endif
@@ -44,6 +45,42 @@ static const fb_esp_settings_t* s_settings;
 static fb_web_info_t s_panel;
 static bool s_lost_handler;
 
+bool fb_mobile_manual(void) {
+    portENTER_CRITICAL(&s_lock);
+    bool manual = s_panel.available && s_panel.ap && !s_panel.secure &&
+                  s_settings && s_settings->local_manual && s_panel.pin;
+    portEXIT_CRITICAL(&s_lock);
+    return manual;
+}
+
+/** \brief           Called only after starting Wi-Fi, outside all locks. */
+static uint32_t new_pin(void) {
+    return 10000000u + esp_random() % 90000000u;
+}
+
+bool fb_esp_pair_once(const char* input) {
+    static int64_t s_retry;
+    int64_t now = esp_timer_get_time();
+    if (!input || now < s_retry || !fb_mobile_manual())
+        return false;
+    s_retry = now + 1000000;
+    uint32_t value = 0;
+    if (strlen(input) != 8)
+        return false;
+    for (unsigned i = 0; i < 8; ++i) {
+        if (input[i] < '0' || input[i] > '9')
+            return false;
+        value = value * 10u + (unsigned)(input[i] - '0');
+    }
+    uint32_t next = new_pin();
+    portENTER_CRITICAL(&s_lock);
+    bool match = s_online && value && value == s_panel.pin && value != next;
+    if (match)
+        s_panel.pin = next;
+    portEXIT_CRITICAL(&s_lock);
+    return match;
+}
+
 void fb_mobile_panel(fb_panel_input_t* out) {
     portENTER_CRITICAL(&s_lock);
     out->web = s_panel;
@@ -63,6 +100,15 @@ bool fb_esp_online(uint32_t* generation) {
     bool online = s_online;
     portEXIT_CRITICAL(&s_lock);
     return online;
+}
+
+bool fb_esp_submit(uint32_t generation, const fb_mailbox_t* message) {
+    /* Same network -> mailbox lock order as disconnect_locked. */
+    portENTER_CRITICAL(&s_lock);
+    bool ok = s_online && generation == s_generation && message &&
+              fb_mobile_submit(message);
+    portEXIT_CRITICAL(&s_lock);
+    return ok;
 }
 #endif
 static bool s_initialized, s_attached, s_started, s_disconnect_handler,
@@ -389,7 +435,9 @@ void fb_ros_start(void) {
     }
 #ifdef FISHBOT_MOBILE
     bool serving = fb_esp_serve(s_settings);
+    uint32_t pin = serving && s_settings->local_manual ? new_pin() : 0;
     portENTER_CRITICAL(&s_lock);
+    s_panel.pin = pin;
     s_panel.available = serving;
     portEXIT_CRITICAL(&s_lock);
     if (!serving)

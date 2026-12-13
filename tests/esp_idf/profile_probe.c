@@ -16,8 +16,8 @@
 
 /** \brief           Print configuration and four rows in connector order. */
 int main(void) {
-    printf("%d %u %d %d %d %d %d %d %d\n", (int)s_board_profile.commissioned,
-           s_board_profile.channel_mask, TRIG_PIN, ECHO_PIN,
+    printf("%d %u %d %d %d %d %d %d %d %d\n", (int)s_board_profile.commissioned,
+           s_board_profile.channel_mask, TRIG_PIN, ECHO_PIN, SUPPLY_PIN,
            (int)s_board_mapping.verified, s_board_mapping.socket_of_wheel[0],
            s_board_mapping.socket_of_wheel[1],
            s_board_mapping.socket_of_wheel[2],

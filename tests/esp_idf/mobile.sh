@@ -22,7 +22,7 @@ for mode in mobile hybrid; do
         -lm -o "$work/$mode"
     count=0
     for scenario in ap sta dev lost release stale deny config apchange power nvs corrupt rollback \
-                    auth missing short unavailable badcert tls mdns retry pump busy; do
+                    auth missing short unavailable badcert tls mdns retry pump busy manual mismatch conflict; do
         "$work/$mode" "$scenario"
         (( ++count ))
     done

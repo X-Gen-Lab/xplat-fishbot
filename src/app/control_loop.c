@@ -84,6 +84,7 @@ static void status(fb_control_snapshot_t* out, const fb_controller_t* c,
     out->timing_failed = c->timing_failed;
     out->timing_faults = c->timing_faults;
     out->disabled = c->disabled;
+    out->duty_limit = c->duty_limit;
     out->stationary = c->disabled && c->quiet_since && now >= c->quiet_since &&
                       now - c->quiet_since >= 100000;
     memcpy(out->duty, c->duty, sizeof out->duty);
@@ -112,6 +113,10 @@ static void publish(fb_controller_t* c, const fb_feedback_t* sample,
         .write_mask = c->write_mask,
         .valid = c->odom_valid ? sample->valid : 0,
         .commissioned = c->cfg.commissioned,
+        .local_manual = c->cfg.local_manual,
+        .supply_ready = sample->supply_ready,
+        .supply_mv = sample->supply_mv,
+        .stall = c->stall,
         .pose = c->pose,
         .twist = c->twist,
     };
@@ -120,6 +125,14 @@ static void publish(fb_controller_t* c, const fb_feedback_t* sample,
         next.twist_cov[i] = (float)c->estimate.twist_cov[i];
     }
     memcpy(next.counts, c->counts, sizeof next.counts);
+    if (c->cfg.local_manual && c->state == FB_RUN) {
+        for (unsigned i = 0; i < 4; ++i) {
+            if (c->stall_us[i] >= FB_PROGRESS_WARN_US && c->duty[i])
+                next.no_progress |= 1u << i;
+            if (c->high_us[i] > next.high_us)
+                next.high_us = c->high_us[i];
+        }
+    }
     memcpy(next.measured, c->measured, sizeof next.measured);
 
     /* Stage in the invisible slot. A reader never races an unvalidated
@@ -175,6 +188,25 @@ static void publish(fb_controller_t* c, const fb_feedback_t* sample,
 static void control_loop(void* arg) {
     fb_controller_t* c = arg;
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+#if defined(FISHBOT_MOBILE) && !defined(FISHBOT_ROS)
+    /* Network startup has completed. Bind the manual capability once, before
+     * sampling, only for this car's identity wheel map and polarities. */
+    if (fb_mobile_manual() && !c->cfg.commissioned &&
+        c->cfg.g.type == FB_MECANUM_X && c->cfg.channel_mask == 1) {
+        fb_calibration_t local = c->cfg;
+        local.local_manual = true;
+        for (unsigned i = 0; i < 4; ++i) {
+            int sign = (i & 1u) ? -1 : 1;
+            if (fb_map_socket(&s_board_mapping, i) != i ||
+                local.encoder_sign[i] != sign || local.motor_sign[i] != -sign)
+                local.local_manual = false;
+        }
+        if (local.local_manual) {
+            local.channel_mask = 15;
+            fb_control_init(c, &local);
+        }
+    }
+#endif
     const fb_actuator_t actuator = {NULL, clock_us, fb_mailbox_cancelled,
                                     write_wheel, fb_drive_off};
     esp_timer_handle_t timer = NULL;
@@ -217,10 +249,20 @@ static void control_loop(void* arg) {
         fb_mailbox_take(&commands);
         uint64_t prior = c->previous;
         int axis = c->cfg.imu_axis;
-        if (axis) {
+        if (axis || c->cfg.local_manual) {
             fb_readings_t r;
             fb_sensors_get(&r);
-            if (r.imu_status == FB_SAMPLE_OK) {
+            sample.supply_mv = r.supply_mv;
+            sample.supply_ready =
+                r.supply_ready && r.supply_mv >= FB_SUPPLY_MIN_MV;
+            if (c->cfg.local_manual && !sample.supply_ready &&
+                commands.mobile) {
+                /* Discard the entire lease before consuming the copied frame.
+                 * Restoring supply cannot replay a joystick command. */
+                commands = (fb_mailbox_t){.revoke = true};
+                fb_mobile_submit(&commands);
+            }
+            if (axis && r.imu_status == FB_SAMPLE_OK) {
                 sample.imu_us = r.imu_us;
                 sample.imu_seq = r.imu_seq;
                 sample.yaw_radps =
@@ -253,6 +295,9 @@ bool fb_control_create(void) {
              (unsigned)(logical.g.wheelbase_m * 1000 + .5),
              (unsigned)(logical.g.meters_per_count[0] * 1e9 + .5),
              (unsigned)s_board_mapping.verified);
+    ESP_LOGI("drive_caps", "max_duty_pct=%u default_duty_pct=%u mask=%u",
+             (unsigned)(logical.max_duty * 100),
+             (unsigned)(logical.default_duty * 100), logical.channel_mask);
     fb_control_init(&s_owner, &logical);
     return s_owner.state != FB_FAULT &&
            xTaskCreatePinnedToCore(control_loop, "control", 8192, &s_owner, 18,
@@ -297,7 +342,8 @@ void fb_control_read_panel(fb_panel_input_t* out) {
     out->commissioned = c.commissioned;
     out->disabled = c.disabled;
     out->odom_valid = fresh && c.odom_valid;
-    out->permitted = fresh && c.commissioned && c.arm_epoch &&
+    out->permitted = fresh && (c.commissioned || c.local_manual) &&
+                     c.arm_epoch &&
                      (c.state == FB_ARMED || c.state == FB_RUN) &&
                      clock_us(NULL) < c.deadline && !fb_mailbox_cancelled(NULL);
     out->valid = fresh ? c.valid : 0;
@@ -379,12 +425,23 @@ void fb_control_report(void) {
         ESP_LOGI(
             "fishbot",
             "n=%lu state=%u reason=%u disabled=%d commissioned=%d "
-            "max_us=%lu imu=%u range=%u stack=%u heap_min=%u largest=%u",
+            "max_us=%lu imu=%u range=%u stack=%u heap_min=%u largest=%u "
+            "local_manual=%u active_mask=%u input_mv=%u supply_ready=%u",
             (unsigned long)c.cycle, c.state, c.reason, c.disabled,
             c.commissioned, (unsigned long)c.worst_us, r.imu_status,
             r.sonar_status, (unsigned)uxTaskGetStackHighWaterMark(s_worker),
             (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
-            (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+            (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+            (unsigned)c.local_manual, c.channel_mask, (unsigned)c.supply_mv,
+            (unsigned)c.supply_ready);
+        if (c.reason == FB_STALLED)
+            ESP_LOGE("fishbot",
+                     "F008 M%u driven_us=%u pwm_permille=%d target_mmps=%d "
+                     "input_mv=%u",
+                     c.failed_wheel, (unsigned)c.stall.driven_us,
+                     (int)(1000 * c.stall.duty),
+                     (int)(1000 * c.stall.target_mps),
+                     (unsigned)c.stall.supply_mv);
         if (!c.commissioned && c.valid == 15) {
             ESP_LOGI("encoders", "n=%lu counts=%lu,%lu,%lu,%lu writes=%u",
                      (unsigned long)c.cycle, (unsigned long)c.counts[0],

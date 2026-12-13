@@ -84,7 +84,17 @@ int nvs_get_str(nvs_handle_t h, const char* key, char* dest, size_t* size) {
 
 int nvs_get_u8(nvs_handle_t h, const char* key, uint8_t* value) {
     assert(h == NVS_READWRITE && !strcmp(key, "dev_http"));
-    *value = test("dev");
+    if (test("manual") || test("mismatch"))
+        return ESP_ERR_NVS_NOT_FOUND;
+    *value = test("dev") || test("conflict");
+    return ESP_OK;
+}
+
+int nvs_get_u64(nvs_handle_t h, const char* key, uint64_t* value) {
+    assert(h == NVS_READWRITE && !strcmp(key, "manual_ap"));
+    if (!test("manual") && !test("mismatch") && !test("conflict"))
+        return ESP_ERR_NVS_NOT_FOUND;
+    *value = UINT64_C(0x4d01abababababab) + (unsigned)test("mismatch");
     return ESP_OK;
 }
 
@@ -214,6 +224,8 @@ void vTaskDelay(unsigned ticks) {
 
 bool fb_snapshot(fb_control_snapshot_t* c, fb_readings_t* r) {
     *c = (fb_control_snapshot_t){.state = FB_IDLE,
+                                 .local_manual = fb_mobile_manual(),
+                                 .channel_mask = fb_mobile_manual() ? 15u : 1u,
                                  .stationary = true,
                                  .sample_us = 123450,
                                  .disabled = !s_busy};
@@ -272,8 +284,8 @@ int httpd_ssl_start(int* server, httpd_ssl_config_t* cfg) {
     assert(!cfg->httpd.lru_purge_enable);
     assert(cfg->httpd.core_id == 0 && cfg->httpd.max_open_sockets == 2);
     assert((cfg->transport_mode == HTTPD_SSL_TRANSPORT_INSECURE) ==
-           test("dev"));
-    if (!test("dev"))
+           (test("dev") || test("manual")));
+    if (!test("dev") && !test("manual"))
         assert(cfg->prvtkey_len && cfg->servercert_len);
     *server = 1;
     return test("tls") ? ESP_FAIL : ESP_OK;
@@ -293,7 +305,8 @@ int httpd_req_get_hdr_value_str(httpd_req_t* req, const char* key, char* out,
     assert(req->fd == 42);
     const char* host = "192.168.4.1";
     if (!strcmp(key, "Origin"))
-        return snprintf(out, size, "%s://%s", test("dev") ? "http" : "https",
+        return snprintf(out, size, "%s://%s",
+                        (test("dev") || test("manual")) ? "http" : "https",
                         s_cross ? "other" : host) > 0
                    ? ESP_OK
                    : ESP_FAIL;
@@ -337,8 +350,9 @@ int httpd_queue_work(int server, void (*fn)(void*), void* context) {
 int mdns_service_add(const char* name, const char* service, const char* proto,
                      int port, void* txt, unsigned size) {
     assert(!strcmp(name, "FISHBOT-ABABABABABAB") && !strcmp(proto, "_tcp"));
-    assert(!strcmp(service, test("dev") ? "_http" : "_https"));
-    assert(port == (test("dev") ? 80 : 443) && !txt && !size);
+    bool http = test("dev") || test("manual");
+    assert(!strcmp(service, http ? "_http" : "_https"));
+    assert(port == (http ? 80 : 443) && !txt && !size);
     return test("mdns") ? ESP_FAIL : ESP_OK;
 }
 
@@ -377,7 +391,11 @@ int main(int argc, char** argv) {
     memset(s_key, 'X', sizeof s_key - 1);
     fb_mobile_start();
     fb_mobile_start();
-    if (test("missing") || test("short") || test("corrupt")) {
+    bool reject = test("mismatch") || test("conflict");
+#ifdef FISHBOT_ROS
+    reject = reject || test("manual");
+#endif
+    if (reject || test("missing") || test("short") || test("corrupt")) {
         assert(!s_worker && !s_ws);
         return 0;
     }
@@ -423,7 +441,39 @@ int main(int argc, char** argv) {
     assert(s_ws->handler(&req) == ESP_OK && strstr(s_output, "DEVICE_INFO") &&
            strstr(s_output, "\"mecanum\":true") &&
            strstr(s_output, "\"commissioned\":false") &&
-           strstr(s_output, "\"motion\":false") && !strstr(s_output, s_key));
+           strstr(s_output,
+                  test("manual") ? "\"motion\":true" : "\"motion\":false") &&
+           !strstr(s_output, s_key));
+    if (test("manual")) {
+        char pin[16];
+        snprintf(pin, sizeof pin, "%u", info.web.pin);
+        assert(strlen(pin) == 8 && !strstr(s_output, pin) &&
+               strstr(s_output, "\"manual\":true") &&
+               strstr(s_output, "\"configurable\":false") &&
+               strstr(s_output, "\"authenticated\":false"));
+        const char* session = strstr(s_output, "\"session\":");
+        assert(session);
+        unsigned long long id = 0;
+        assert(sscanf(session, "\"session\":%llu", &id) == 1 && id);
+        snprintf(
+            s_input, sizeof s_input,
+            "{\"v\":1,\"type\":\"CLAIM_CONTROL\",\"id\":2,\"session\":%llu}",
+            id);
+        assert(s_ws->handler(&req) == ESP_OK &&
+               strstr(s_output, "\"code\":\"AUTH\""));
+        snprintf(s_input, sizeof s_input,
+                 "{\"v\":1,\"type\":\"AUTH\",\"id\":3,\"session\":%llu,\"key\":"
+                 "\"%s\"}",
+                 id, pin);
+        assert(s_ws->handler(&req) == ESP_OK && strstr(s_output, "\"ACK\""));
+        fb_panel_input_t next = {0};
+        fb_mobile_panel(&next);
+        assert(next.web.pin && next.web.pin != info.web.pin &&
+               !fb_esp_pair_once(pin) && !s_stops);
+        assert(!fb_esp_change(false, "next", s_key, 2));
+    } else {
+        assert(!fb_mobile_manual() && !info.web.pin);
+    }
     if (test("dev") || test("auth")) {
         assert(strstr(s_output, "\"configurable\":false"));
         assert(!fb_esp_change(false, "next", s_key, 2));
@@ -436,9 +486,14 @@ int main(int argc, char** argv) {
         peer.free_ctx(peer.sess_ctx);
     }
     if (test("lost") || test("stale")) {
+        uint32_t epoch;
+        assert(fb_esp_online(&epoch));
         int id =
             station() ? IP_EVENT_STA_LOST_IP : WIFI_EVENT_AP_STADISCONNECTED;
         s_events[id](NULL, station() ? IP_EVENT : WIFI_EVENT, id, NULL);
+        assert(!fb_esp_submit(epoch, &(fb_mailbox_t){.session = 7}));
+        assert(!fb_esp_submit(epoch, &(fb_mailbox_t){.has_enable = true}));
+        assert(!fb_esp_submit(epoch, &(fb_mailbox_t){.has_drive = true}));
         assert(s_stops && s_ws->handler(&req) == ESP_FAIL);
         if (station()) {
             fb_mobile_panel(&info);

@@ -14,6 +14,29 @@
 typedef unsigned TickType_t;
 typedef int BaseType_t;
 typedef int esp_err_t;
+typedef int adc_channel_t;
+typedef int adc_unit_t;
+typedef void* adc_oneshot_unit_handle_t;
+typedef void* adc_cali_handle_t;
+enum { ADC_ATTEN_DB_12 = 3, ADC_BITWIDTH_DEFAULT = 0 };
+typedef struct {
+    int unit_id;
+} adc_oneshot_unit_init_cfg_t;
+typedef struct {
+    int bitwidth, atten;
+} adc_oneshot_chan_cfg_t;
+typedef struct {
+    int unit_id, chan, atten, bitwidth;
+} adc_cali_curve_fitting_config_t;
+int adc_oneshot_io_to_channel(int pin, int* unit, int* channel);
+int adc_oneshot_new_unit(const adc_oneshot_unit_init_cfg_t* cfg, void** out);
+int adc_oneshot_config_channel(void* adc, int chan,
+                               const adc_oneshot_chan_cfg_t* cfg);
+int adc_cali_create_scheme_curve_fitting(
+    const adc_cali_curve_fitting_config_t* cfg, void** cal);
+int adc_oneshot_del_unit(void* adc);
+int adc_oneshot_read(void* adc, int channel, int* value);
+int adc_cali_raw_to_voltage(void* cal, int raw, int* mv);
 typedef struct fb_queue* QueueHandle_t;
 typedef struct {
     unsigned selector;

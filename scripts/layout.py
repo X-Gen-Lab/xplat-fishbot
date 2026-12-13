@@ -95,6 +95,10 @@ def inspect_tree(root=ROOT):
                     }, f"domain include: {file} -> {header}")
             else:
                 for header in deps_in_code:
+                    if name == "fishbot.board" and header in {
+                            "esp_adc/adc_oneshot.h", "esp_adc/adc_cali.h",
+                            "esp_adc/adc_cali_scheme.h"}:
+                        continue
                     require("/" not in header or header.startswith(
                             ("driver/", "freertos/", "fishbot/", "soc/")),
                             f"foreign include: {header}")

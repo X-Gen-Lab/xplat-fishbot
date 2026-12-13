@@ -53,6 +53,8 @@ int allocate(const void*, int**);
 int release(int*);
 int operation(int*, ...);
 int mock_pin(int, int);
+int mock_compare(int*, unsigned);
+int mock_level(int*, int, bool);
 int read_count(int*, int*);
 int64_t esp_timer_get_time(void);
 #define esp_rom_delay_us(n)                         ((void)(n))
@@ -80,10 +82,10 @@ int64_t esp_timer_get_time(void);
 #define pcnt_unit_start                             operation
 #define pcnt_unit_stop                              operation
 #define pcnt_unit_disable                           operation
-#define mcpwm_generator_set_force_level             operation
+#define mcpwm_generator_set_force_level             mock_level
 #define mcpwm_generator_set_action_on_timer_event   operation
 #define mcpwm_generator_set_action_on_compare_event operation
-#define mcpwm_comparator_set_compare_value          operation
+#define mcpwm_comparator_set_compare_value          mock_compare
 #define mcpwm_operator_connect_timer                operation
 #define mcpwm_timer_enable                          operation
 #define mcpwm_timer_start_stop                      operation

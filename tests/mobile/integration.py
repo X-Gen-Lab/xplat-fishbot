@@ -154,11 +154,56 @@ async def motion(flags, velocity, component, sign):
         assert state["twist"][component] * sign > .01 and state["pose"][component] * sign > .002
         assert state["battery_v"] is None
         assert state["target"] and any(state["counts"]) and any(state["duty"])
-        print("PASS motion", velocity, json.dumps(state), flush=True)
         await p.request("RELEASE", lease=p.lease)
         stopped = await p.expect(parked)
         assert not any(stopped["target"]) and not any(stopped["duty"])
         await p.drive(error="LEASE")
+        print("PASS motion", velocity, json.dumps(state), flush=True)
+
+
+async def duty_limit():
+    """Run the real codec, service, mailbox, controller and feedback in SIL."""
+    async with robot() as r:
+        p = await r.connect()
+        assert p.info["max_duty_pct"] == 100
+        await p.request("CLAIM_CONTROL")
+        await p.expect(lambda m: m.get("ready"))
+        await p.request("ARM", "RANGE", ticket=p.ticket, lease=p.lease, duty_pct=101)
+        await p.request("TIME_SYNC")
+        await p.request("ARM", ticket=p.ticket, lease=p.lease, duty_pct=5)
+        armed = await p.expect(lambda m: m.get("state") == "ARMED")
+        assert armed["disabled"] and armed["duty_limit_pct"] == 5
+        p.epoch = armed["arm_epoch"]
+        for _ in range(10):
+            await p.drive(vx=.18)
+            await asyncio.sleep(.045)
+        await p.request("TIME_SYNC")
+        await p.drive(vx=.18)
+        out = await p.expect(lambda m: m.get("state") == "RUN" and m["last_seq"] == p.seq)
+        assert out["duty_limit_pct"] == 5 and out["write_mask"] == 15
+        assert all(0 < abs(x) <= .05 for x in out["duty"])
+        assert any(abs(x) == .05 for x in out["duty"])
+        await p.request("RELEASE", lease=p.lease)
+        stopped = await p.expect(parked)
+        assert "duty_limit_pct" not in stopped and not any(stopped["duty"])
+        print("PASS ARM rejected 101, accepted 5, four PI outputs", out["duty"], "released")
+    for pct in (16, 50, 100):
+        async with robot() as r:
+            p = await r.connect()
+            await p.request("CLAIM_CONTROL")
+            await p.expect(lambda m: m.get("ready"))
+            await p.request("ARM", ticket=p.ticket, lease=p.lease, duty_pct=pct)
+            state = await p.expect(lambda m: m.get("state") == "ARMED")
+            assert state["duty_limit_pct"] == pct and state["disabled"]
+            p.epoch = state["arm_epoch"]
+            for _ in range(6):
+                await p.drive(vx=.1)
+                await asyncio.sleep(.045)
+            assert p.last["state"] == "RUN" and p.last["duty_limit_pct"] == pct
+            assert all(0 < abs(x) <= pct / 100 for x in p.last["duty"])
+            await p.request("RELEASE", lease=p.lease)
+            await p.expect(parked)
+            print("PASS ARM", pct, "percent, feedback, user velocity and release")
 
 
 async def transitions(p, count):
@@ -384,6 +429,7 @@ async def stability(count, duration):
 
 async def main(opts):
     if not opts.only_stability:
+        await duty_limit()
         for flags, v, axis, sign in [
             (["--differential"], (.1, 0, .18), 0, 1), ([], (-.1, 0, 0), 0, -1),
             ([], (0, 0, .35), 2, 1), ([], (0, .08, 0), 1, 1),

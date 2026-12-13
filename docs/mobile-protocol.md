@@ -7,11 +7,11 @@
 
 | 请求 | 附加字段 | 响应 |
 |---|---|---|
-| HELLO / DEVICE_INFO | 无 | DEVICE_INFO，含 name、firmware、mode（host/mobile/hybrid/ros）、network、simulated、commissioned、motion、auth_required、authenticated、navigation、configurable、mecanum、config_version、linear、yaw |
-| AUTH | key 字符串 | ACK，失败返回 ERROR |
+| HELLO / DEVICE_INFO | 无 | DEVICE_INFO，含 name、firmware、mode（host/mobile/hybrid/ros）、network、simulated、commissioned、manual、motion、auth_required、authenticated、navigation、configurable、mecanum、config_version、linear、yaw |
+| AUTH | key 字符串，现场手动使用 8 位一次性数字 | ACK，失败返回 ERROR |
 | TIME_SYNC | 可选 ticket，导航续租必须携带 | TIME_SYNC，ticket 为本会话不可预测的短期编号，issued_us 为单调微秒 |
 | CLAIM_CONTROL | 无 | ACK 带 lease，等 TELEMETRY 的 ready 才能 ARM |
-| ARM | lease、ticket | 零速度申请，ACK 只确认入队，等 ARMED 和 arm_epoch |
+| ARM | lease、ticket、可选 duty_pct | 零速度申请，ACK 只确认入队，等 ARMED、arm_epoch 和本轮限幅回读 |
 | DRIVE | lease、ticket、arm_epoch、seq、vx、vy、wz | ACK 入队，执行看 last_seq |
 | RELEASE | lease | ACK 撤销，结果看 disabled 和 state |
 | STOP | 无 | 任一认证者软件停止并撤销，ACK 不保证关断 |
@@ -21,9 +21,17 @@
 
 服务推送 TELEMETRY（10 Hz，故障时另发同结构 FAULT），键为 state（大写）、reason（数字）、fresh、commissioned、disabled、stationary、withdrawing、owner（NONE/MOBILE_WIFI/ROS_TELEOP/ROS_NAVIGATION/SERVICE）、mine、lease（仅自己的，否则 0）、ready、arm_epoch、last_seq、sample_us、cycle、worst_us、missed、timing_faults、off_failures、off_failed、failed_wheel、faults、write_mask、mecanum、target（4 轮 m/s）、wheel（4 轮 m/s）、duty、counts、twist（vx,vy,wz）、pose（x,y,yaw）、gyro、accel、range_m、battery_v、imu_us、sonar_us、heap、largest、stack。缺测项为 null。
 每份 TELEMETRY 和 ACK 都可带新 ticket。客户端以 50 ms 周期发送，过期 150 ms（含等号），seq 为本次 ARM 后递增正 uint32，超过上限须重新连接。
-米、秒、弧度，x 朝前，y 朝左，逆时针为正，已签收为左前右前左后右后。未签收时按插座 M1–M4 传原始计数、输出和掩码，轮速、目标、里程和车体速度为 null。simulated 为真时签收字段仅描述虚拟模型。差速禁止 vy。
+米、秒、弧度，x 朝前，y 朝左，逆时针为正，已签收为左前右前左后右后。未签收且无现场手动授权时按插座 M1–M4 传原始计数、输出和掩码，轮速、目标、里程和车体速度为 null。simulated 为真时签收字段仅描述虚拟模型。差速禁止 vy。
 虚拟底盘支持麦轮，前端选择差速时将横轴映射为转向并令 vy 为零。切换真实轮型需要重新构建。
 导航独立推送 NAVIGATION，含 status、pose、path（坐标对列表）、remaining_m、map（width、height、resolution、origin 等与 data 占用栅格），无数据时不得合成地图。
+
+## 手动驾驶的输出上限
+
+支持本地闭环的 DEVICE_INFO 提供整数百分数 `max_duty_pct`。本版上限为 100。未签收时仍可查看能力和保存浏览器偏好，`manual=true` 表示单板手动能力，仅在 Mobile 专用 SoftAP 下与 `commissioned=false` 同时使用。DEVICE_INFO 和 TELEMETRY 均需确认此能力，同时满足 motion、当前连接认证、控制权、状态和有效租约。本模式按名义参数报告轮速、目标和车体速度，pose 仍为 null。连接建立、认证或保存偏好都不会启动电机。
+
+手机只能在 ARM 中指定正整数 `duty_pct`，超过 100 返回 RANGE，超过本机配置返回 LIMIT。DRIVE 不接受这个字段。外部 ROS 网关不发布此能力，收到这种 ARM 会拒绝。旧客户端省略字段时采用原配置 `default_duty`，该值不会随手机上限上调。
+
+有运动许可的本地控制器在实时遥测中回传 `duty_limit_pct`。手机收到匹配的本次许可、代次和限幅后才发送速度。回读缺失或不匹配即请求撤销。关断及撤销不要求限幅回读。退出这次驾驶后控制器恢复默认值。
 
 ## 类型与权限
 
@@ -38,11 +46,13 @@
 fresh 失败时不得展示旧读数为当前状态。诊断原因与[状态机](architecture.md)同步，位掩码的最低位对应第一轮。
 故障变化和状态变化触发额外推送。重连后用新状态核对首因和累计计数。
 
+现场手动模式中，battery_v 为板端估计电压，缺测为 null。supply_ready 为供电就绪，supply_min_v 为本车识别值。供电未就绪时拒绝运动请求并返回 POWER，已持有的租约撤销。no_progress 按 M1 至 M4 从低位表示无反馈提示。high_ms 是各轮高占空比连续无同向反馈的最长毫秒数。F008 的 stall 对象包含 ms、pwm_pct、input_v 和 target_mps，描述首个故障轮的触发条件。
+
 HELLO 每个连接一次，允许未认证者读取信息、时间与推送。
-除无密钥的虚拟回环外，所有操作要求 AUTH。key 为 16–64 B，连续失败达到三次需重新连接。
+除无密钥的虚拟回环外，控制操作要求 AUTH。标准配对密钥为 16–64 B。本车专用手动热点只接受屏幕上的 8 位一次性数字。连续失败达到三次需重新连接。
 配置仅在实现支持、无待应用配置、无租约且禁能静止时提交。ssid 为 1–31 B，password 为 8–63 B。
 AP 名由设备标识确定。提交匹配的原版本，成功递增一次，待重启后核对落盘和实际接入，详见[网络配置](network.md)。
-软件停止不要求持有租约。只读 UTC 网关连停止也不转发。未签收配置拒绝运动。
+软件停止不要求持有租约。只读 UTC 网关连停止也不转发。未签收且没有本车现场手动授权的配置拒绝运动。
 导航目标 x、y 限 ±1000 m，yaw 限 ±3.141593 rad；地图、路径及定位有效期见[网关](ros2.md)。
 
 ## 失效和重试

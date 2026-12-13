@@ -78,6 +78,7 @@ static void service(void) {
     s_frame = (fb_control_snapshot_t){.state = FB_IDLE,
                                       .disabled = true,
                                       .stationary = true,
+                                      .channel_mask = 15,
                                       .commissioned = true};
     fb_mobile_init(&s_opts);
     send(1, 0, "HELLO", "", "DEVICE_INFO");
@@ -99,11 +100,15 @@ static void service(void) {
              lease, field("\"ticket\":"));
     uint64_t original = s_time;
     s_time += 79000;
-    send(5, peer, "ARM", owner, "ACK");
+    char capped[180];
+    snprintf(capped, sizeof capped, "%s,\"duty_pct\":7", owner);
+    send(5, peer, "ARM", capped, "ACK");
     fb_mailbox_take(&m);
-    assert(m.has_enable && m.enable.token == 123 &&
+    assert(m.has_enable && m.enable.token == 123 && m.arm_duty_pct == 7 &&
            m.enable.deadline == original + 150000 &&
            m.enable.source_age_us == 79000);
+    fb_mailbox_take(&m);
+    assert(!m.has_enable && !m.arm_duty_pct);
     send(6, peer, "ARM", owner, "NOT_READY");
     strcat(owner, ",\"arm_epoch\":1,\"seq\":1,\"vx\":0,\"vy\":0,\"wz\":0");
     send(7, peer, "DRIVE", owner, "NOT_ARMED");
@@ -148,12 +153,101 @@ static void service(void) {
     fb_mailbox_take(&m);
     assert(m.revoke && !m.session);
     fb_mobile_close(0);
+    ++s_time;
+    s_frame.channel_mask = 1;
+    send(1, 0, "HELLO", "", "\"motion\":false");
+    send(2, field("\"session\":"), "CLAIM_CONTROL", "", "OBSERVE_ONLY");
+    fb_mobile_close(0);
+}
+
+/** \brief           Test-only code, no network transport or device state. */
+static bool accept_code(const char* code) {
+    return !strcmp(code, "12345678");
+}
+
+/** \brief           Follow the AP path through the real mailbox. */
+static void manual_ap(void) {
+    static const fb_mobile_options_t s_ap = {.mode = "mobile",
+                                             .name = "test",
+                                             .network = "SoftAP",
+                                             .motion = true,
+                                             .mecanum = true,
+                                             .pair_once = accept_code,
+                                             .radio_submit = fb_mobile_submit,
+                                             .random = next};
+    s_frame = (fb_control_snapshot_t){.state = FB_IDLE,
+                                      .disabled = true,
+                                      .stationary = true,
+                                      .channel_mask = 15};
+    fb_mobile_init(&s_ap);
+    send(1, 0, "HELLO", "", "\"motion\":false");
+    uint64_t peer = field("\"session\":");
+    send(2, peer, "CLAIM_CONTROL", "", "AUTH");
+    send(3, peer, "AUTH", ",\"key\":\"12345678\"", "ACK");
+    send(4, peer, "CLAIM_CONTROL", "", "OBSERVE_ONLY");
+    s_frame.local_manual = true;
+    s_frame.supply_mv = 4870;
+    send(5, peer, "CLAIM_CONTROL", "", "POWER");
+    assert(fb_mobile_poll(0, ++s_time, s_reply) &&
+           strstr(s_reply, "\"supply_ready\":false") &&
+           strstr(s_reply, "\"battery_v\":4.870"));
+    s_frame.supply_mv = 11700;
+    s_frame.supply_ready = true;
+    send(6, peer, "DEVICE_INFO", "", "\"manual\":true");
+    assert(strstr(s_reply, "\"motion\":true") &&
+           strstr(s_reply, "\"commissioned\":false"));
+    send(7, peer, "CLAIM_CONTROL", "", "ACK");
+    uint64_t lease = field("\"lease\":");
+    fb_mailbox_t m;
+    fb_mailbox_take(&m);
+    assert(m.mobile && m.session == lease && m.revoke && !m.has_drive);
+    s_frame.session = lease;
+    s_frame.idle_token = 13;
+    s_time += 120000;
+    send(8, peer, "TIME_SYNC", "", "ticket");
+    char extra[224];
+    snprintf(extra, sizeof extra,
+             ",\"lease\":%" PRIu64 ",\"ticket\":%" PRIu64 ",\"duty_pct\":100",
+             lease, field("\"ticket\":"));
+    send(9, peer, "ARM", extra, "ACK");
+    fb_mailbox_take(&m);
+    assert(m.mobile && m.has_enable && !m.has_drive && m.arm_duty_pct == 100);
+    s_frame.request_id = m.enable.seq;
+    s_frame.arm_epoch = 19;
+    s_frame.state = FB_ARMED;
+    s_frame.idle_token = 0;
+    s_frame.duty_limit = 1;
+    s_time += 20000;
+    assert(fb_mobile_poll(0, s_time, s_reply) &&
+           strstr(s_reply, "\"duty_limit_pct\":100"));
+    snprintf(extra, sizeof extra,
+             ",\"lease\":%" PRIu64 ",\"ticket\":%" PRIu64
+             ",\"arm_epoch\":19,\"seq\":1,\"vx\":0,\"vy\":0.05,\"wz\":0",
+             lease, field("\"ticket\":"));
+    send(10, peer, "DRIVE", extra, "ACK");
+    fb_mailbox_take(&m);
+    assert(m.has_drive && m.mobile && m.drive.velocity.y == .05);
+    s_frame.supply_ready = false;
+    send(11, peer, "DRIVE", extra, "POWER");
+    assert(fb_mailbox_cancelled(NULL));
+    fb_mobile_close(0);
+    fb_mailbox_take(&m);
+    assert(m.revoke && !m.mobile && !m.has_drive);
+    puts(
+        "PASS manual AP authentication, claim, ceiling, strafe and disconnect");
 }
 
 /** \brief           Apply input mutations including embedded NUL bytes. */
 static void codec(void) {
     fb_command_t c;
     const char* bad[] = {
+        "{\"v\":1,\"type\":\"ARM\",\"id\":1,\"session\":2,"
+        "\"lease\":1,\"ticket\":2,\"duty_pct\":0}",
+        "{\"v\":1,\"type\":\"ARM\",\"id\":1,\"session\":2,"
+        "\"lease\":1,\"ticket\":2,\"duty_pct\":2.5}",
+        "{\"v\":1,\"type\":\"DRIVE\",\"id\":1,\"session\":2,"
+        "\"lease\":1,\"ticket\":2,\"arm_epoch\":1,\"seq\":1,"
+        "\"vx\":0,\"vy\":0,\"wz\":0,\"duty_pct\":7}",
         "",
         "[]",
         "{}",
@@ -280,6 +374,7 @@ static void after_take(void) {
 int main(void) {
     codec();
     service();
+    manual_ap();
     race();
     after_take();
     puts("PASS live revoke after mailbox take, no actuator commit");

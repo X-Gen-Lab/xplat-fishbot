@@ -1,10 +1,11 @@
-import {deviceStatus, safeNumber, stamp} from './model.ts';
+import {deviceStatus, dutyAvailable, dutyMatches, localManual, safeNumber, stamp} from './model.ts';
 import type {Feedback, Info, Navigation, Vector} from './model.ts';
 
 const errors: Record<string, string> = {
+    POWER: '电机供电未就绪，请检查电池和独立电源开关',
     AUTH: '设备未认证或密钥有误', BUSY: '控制权已占用或底盘尚未静止',
     EXPIRED: '指令已过期', NOT_READY: '底盘尚未允许申请', NOT_ARMED: '许可未确认',
-    SEQUENCE: '请求顺序无效', LEASE: '控制租约失效', LIMIT: '速度超出产品范围',
+    SEQUENCE: '请求顺序无效', LEASE: '控制租约失效', LIMIT: '速度或占空比超出设备范围',
     NAV_REJECTED: '导航网关未接纳目标', CONFIG_FAILED: '配置未提交',
     SESSION: '会话已失效', OBSERVE_ONLY: '设备仅允许观测', UNAVAILABLE: '能力不可用',
     STALE: '设备反馈过期', STOP_FAILED: '未确认撤销，请检查关断结果', CONFLICT: '配置版本已变化',
@@ -42,15 +43,24 @@ export class Robot {
     private epoch = 0;
     private armedAt = 0;
     private armAccepted = false;
+    private requestedDuty?: number;
     private leaving = false;
     private lastDrive = 0;
     private held = false;
     intent: Vector = [0, 0, 0];
 
-    constructor(private update: () => void,
-                private resetInputs: () => void,
-                private onFeedback: (f: Feedback | null) => void,
-                private onNav: (n: Navigation | null) => void) {
+    private readonly update: () => void;
+    private readonly resetInputs: () => void;
+    private readonly onFeedback: (f: Feedback | null) => void;
+    private readonly onNav: (n: Navigation | null) => void;
+
+    constructor(update: () => void, resetInputs: () => void,
+                onFeedback: (f: Feedback | null) => void,
+                onNav: (n: Navigation | null) => void) {
+        this.update = update;
+        this.resetInputs = resetInputs;
+        this.onFeedback = onFeedback;
+        this.onNav = onNav;
         setInterval(() => this.tick(), 10);
         // Mobile engines may defer ordinary timers during gesture recognition.
         // The same 50 ms gate also samples animation frames, never a backlog.
@@ -64,13 +74,21 @@ export class Robot {
     get live() { return this.feedback?.fresh === true && now() - this.lastFrame < 180; }
     get frame() { return this.live ? this.feedback : null; }
     get authorized() { return this.info?.authenticated === true; }
+    get localPair() {
+        return localManual(this.info) && location.protocol === 'http:'
+            && location.host === '192.168.4.1';
+    }
     get canControl() {
-        return this.authorized && this.info?.motion === true
-            && this.frame?.commissioned === true && this.frame.faults === 0;
+        const f = this.frame;
+        return this.authorized && this.info?.motion === true && f?.faults === 0
+            && (this.localPair ? f.manual === true && f.commissioned === false && f.supply_ready === true
+                : this.info.commissioned === true && f.commissioned === true);
     }
     get mine() { return !!this.lease && this.frame?.mine && this.frame.lease === this.lease; }
     get enabled() {
-        return this.canControl && !this.leaving && stamp(this.session, this.lease, this.epoch, this.frame);
+        return this.canControl && !this.leaving
+            && dutyMatches(this.requestedDuty, this.frame?.duty_limit_pct)
+            && stamp(this.session, this.lease, this.epoch, this.frame, this.localPair);
     }
     get canClaim() {
         const f = this.frame;
@@ -180,11 +198,16 @@ export class Robot {
             this.lastFrame = now();
             this.age = 0;
             this.onFeedback(m);
-            if (m.fresh && this.info.commissioned !== m.commissioned && !this.waiting('DEVICE_INFO'))
+            if (m.fresh && (this.info.commissioned !== m.commissioned ||
+                !!this.info.manual !== !!m.manual) && !this.waiting('DEVICE_INFO'))
                 this.send('DEVICE_INFO');
             if (this.lease && !this.mine) this.clearLease();
             if (this.mine && !this.leaving) {
-                if (!this.canControl || (this.epoch && !this.enabled)) this.release();
+                if ((m.state === 'ARMED' || m.state === 'RUN')
+                    && !dutyMatches(this.requestedDuty, m.duty_limit_pct)) {
+                    this.release();
+                    this.warn('底盘未确认占空比上限，已请求撤销');
+                } else if (!this.canControl || (this.epoch && !this.enabled)) this.release();
                 else if (this.armAccepted && !this.epoch && m.state === 'ARMED'
                     && safeNumber(m.arm_epoch)) {
                     this.epoch = m.arm_epoch;
@@ -208,7 +231,8 @@ export class Robot {
             return;
         }
         if (m.type === 'DEVICE_INFO' && ['HELLO', 'DEVICE_INFO'].includes(request.op)) {
-            if (!Number.isFinite(m.linear) || !Number.isFinite(m.yaw)) throw Error();
+            if (!Number.isFinite(m.linear) || !Number.isFinite(m.yaw)
+                || (m.max_duty_pct !== undefined && !dutyAvailable(m.max_duty_pct))) throw Error();
             this.session = m.session;
             this.info = m;
             this.linking = false;
@@ -244,9 +268,15 @@ export class Robot {
         this.send('CLAIM_CONTROL');
         this.update();
     }
-    arm() {
+    arm(duty?: number) {
         if (!this.canArm || !this.usableTicket()) return;
-        this.send('ARM', {lease:this.lease, ticket:this.ticket});
+        const limit = this.info?.max_duty_pct;
+        if (limit === undefined ? duty !== undefined : !dutyAvailable(duty) || duty > limit) {
+            this.warn('请在设置中核对本机占空比上限');
+            return;
+        }
+        this.requestedDuty = duty;
+        this.send('ARM', {lease:this.lease, ticket:this.ticket, duty_pct:duty});
         this.update();
     }
     goal(x: number, y: number, yaw: number) {
@@ -255,7 +285,8 @@ export class Robot {
         this.update();
     }
     auth(key: string) {
-        if (this.secure && !this.waiting('AUTH')) this.send('AUTH', {key});
+        if ((this.localPair ? /^[0-9]{8}$/.test(key) : this.secure)
+            && !this.waiting('AUTH')) this.send('AUTH', {key});
     }
     configure(mode: string, ssid: string, password: string) {
         if (!this.canConfigure || !this.info) return;
@@ -270,6 +301,7 @@ export class Robot {
     private clearLease() {
         this.clearInputs();
         this.epoch = this.lease = 0;
+        this.requestedDuty = undefined;
         this.armAccepted = this.navigating = this.leaving = false;
     }
     release(stop = false) {

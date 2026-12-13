@@ -39,7 +39,8 @@ def render(doc, pins):
     require(all(step == nominal for step in cal["meters_per_count"]),
             "nominal wheel geometry and encoder scale disagree")
     require(control["max_feedback_mps"] > control["wheel_mps"] and
-            sim["deadband"] < control["max_duty"], "invalid control envelope")
+            sim["deadband"] < control["default_duty"] <= control["max_duty"],
+            "invalid control envelope")
     rate = min(control["accel_mps2"], control["decel_mps2"])
     j = control["jerk_mps3"]
     ai, ji = round(rate * 1e12), round(j * 1e12)
@@ -91,6 +92,7 @@ static const fb_calibration_t s_board_profile = {{
     .kp = {control['kp']},
     .ki = {control['ki']},
     .max_duty = {control['max_duty']},
+    .default_duty = {control['default_duty']},
     .max_feedback_mps = {control['max_feedback_mps']},
     .channel_mask = 1,
     .commissioned = false}};

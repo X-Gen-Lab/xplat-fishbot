@@ -29,6 +29,11 @@ bool fb_command_window(fb_request_t* r, uint64_t issued, uint64_t epoch_now,
     return true;
 }
 
+/** \brief           Unversioned producers never inherit a wider manual cap. */
+static double fallback(const fb_calibration_t* g) {
+    return g->default_duty ? g->default_duty : g->max_duty;
+}
+
 /** \brief           Validate geometry, polarity and closed-loop limits. */
 static bool configured(const fb_calibration_t* g) {
     double speeds[4];
@@ -37,13 +42,15 @@ static bool configured(const fb_calibration_t* g) {
         !fb_motion_targets(&g->g, (fb_planar_t){0}, 0, 0, 1, speeds) ||
         !(g->kp > 0 && g->kp < 100 && g->ki >= 0 && g->ki < 1000 &&
           g->max_duty > 0 && g->max_duty <= 1 && g->deadband >= 0 &&
-          g->deadband < g->max_duty &&
+          g->deadband < fallback(g) && fallback(g) <= g->max_duty &&
           ((g->min_gain_mps == 0 && g->min_tau_s == 0 && g->max_tau_s == 0) ||
            (g->min_gain_mps > 0 && isfinite(g->min_gain_mps) &&
             g->min_tau_s > 0 && g->min_tau_s <= g->max_tau_s &&
             isfinite(g->max_tau_s))) &&
           g->max_feedback_mps > g->g.max_mps && g->max_feedback_mps < 100) ||
-        (g->channel_mask != 1 && g->channel_mask != 15))
+        (g->channel_mask != 1 && g->channel_mask != 15) ||
+        (g->local_manual && (g->commissioned || g->channel_mask != 15 ||
+                             g->g.type != FB_MECANUM_X)))
         return false;
     for (int i = 0; i < 4; ++i) {
         if ((g->motor_sign[i] != 1 && g->motor_sign[i] != -1) ||
@@ -57,6 +64,7 @@ static bool configured(const fb_calibration_t* g) {
 void fb_control_init(fb_controller_t* c, const fb_calibration_t* cfg) {
     memset(c, 0, sizeof *c);
     c->cfg = *cfg;
+    c->duty_limit = fallback(cfg);
     if (!configured(cfg) || !fb_plan_init(&c->planner, &cfg->limits)) {
         c->reason = FB_BAD_CONFIG;
         c->state = FB_FAULT;
@@ -80,17 +88,19 @@ static void halt(fb_controller_t* c, fb_drive_reason_t reason, uint64_t now,
         }
     }
     c->arm_epoch = c->idle_token = c->deadline = 0;
+    c->launch_mask = 0;
+    c->duty_limit = fallback(&c->cfg);
     c->cmd = (fb_planar_t){0};
     memset(c->target, 0, sizeof c->target);
     if (c->planner.width && c->planner.width <= FB_SMOOTH_MAX)
         fb_plan_init(&c->planner, &c->cfg.limits);
 }
 
-/** \brief           Issue a fresh token only for a commissioned session. */
-static void idle(fb_controller_t* c, uint64_t now) {
+/** \brief           Issue a fresh token only to an eligible producer. */
+static void idle(fb_controller_t* c, uint64_t now, bool eligible) {
     c->state = FB_IDLE;
     c->idle_since = now;
-    c->idle_token = c->session && c->cfg.commissioned ? ++c->generation : 0;
+    c->idle_token = c->session && eligible ? ++c->generation : 0;
 }
 
 /** \brief           Require proof issued entirely inside this epoch. */
@@ -127,8 +137,10 @@ static bool observe(fb_controller_t* c, const fb_feedback_t* s, uint32_t dt) {
             continue;
         }
         delta[i] = (int32_t)n * c->cfg.encoder_sign[i];
-        if (n != 0)
+        if (n != 0) {
             quiet = false;
+            c->launch_mask &= ~(1u << i);
+        }
         /* No part of the sample spanning the zero write is evidence.
          * A changed count moves the baseline to the end of this sample. */
         if (c->duty[i])
@@ -160,7 +172,10 @@ static bool stopped(const fb_controller_t* c, uint64_t now) {
 static void timing_fault(fb_controller_t* c, uint64_t now);
 
 /** \brief           Consume one mailbox snapshot without accessing drivers. */
-static void supervise(fb_controller_t* c, const fb_mailbox_t* m, uint64_t now) {
+static void supervise(fb_controller_t* c, const fb_mailbox_t* m, uint64_t now,
+                      bool powered) {
+    bool eligible =
+        c->cfg.commissioned || (c->cfg.local_manual && m->mobile && powered);
     bool changed = m->session != c->session;
     if (changed) {
         c->session = m->session;
@@ -168,34 +183,43 @@ static void supervise(fb_controller_t* c, const fb_mailbox_t* m, uint64_t now) {
         c->last_seq = 0;
     }
     if (c->state == FB_BOOT) {
-        idle(c, now);
+        idle(c, now, eligible);
         return;
     }
     if (c->state == FB_STOP) {
         if (stopped(c, now)) {
             if (!m->revoke)
-                idle(c, now);
+                idle(c, now, eligible);
         } else if (now - c->stop_since >= 1000000) {
             halt(c, FB_STOP_TIMEOUT, now, true);
         }
         return;
     }
-    if (m->revoke || changed || (!m->session && c->state != FB_IDLE)) {
+    if (m->revoke || changed ||
+        ((!m->session || !eligible) && c->state != FB_IDLE)) {
         halt(c, m->revoke ? FB_REVOKED : FB_DISCONNECTED, now, false);
         return;
     }
     if (c->state == FB_IDLE) {
         if (now - c->idle_since >= 2000000)
-            idle(c, now);
+            idle(c, now, eligible);
         const fb_request_t* r = &m->enable;
-        if (m->has_enable && stopped(c, now) && c->cfg.commissioned &&
+        if (m->has_enable && stopped(c, now) && eligible &&
             fresh(r, c, c->idle_token, now) && r->received >= c->idle_since &&
             r->seq > c->request_id && !r->velocity.x && !r->velocity.y &&
             !r->velocity.yaw) {
+            double limit =
+                m->arm_duty_pct ? m->arm_duty_pct / 100.0 : fallback(&c->cfg);
+            if (limit > c->cfg.max_duty || limit <= c->cfg.deadband) {
+                halt(c, FB_BAD_COMMAND, now, false);
+                return;
+            }
             if (UINT64_MAX - now < FB_MAX_TTL_US) {
                 timing_fault(c, now);
                 return;
             }
+            c->duty_limit = limit;
+            c->launch_mask = c->cfg.local_manual ? 15u : 0u;
             c->request_id = r->seq;
             c->idle_token = 0;
             c->arm_epoch = ++c->generation;
@@ -237,7 +261,7 @@ bool fb_control_retune(fb_controller_t* c, double kp, double ki) {
             c->target[i] != 0 && !c->reversing_us[i]) {
             next[i] = c->duty[i] * c->cfg.motor_sign[i] -
                       kp * (c->target[i] - c->measured[i]);
-            if (!(fabs(next[i]) <= c->cfg.max_duty))
+            if (!(fabs(next[i]) <= c->duty_limit))
                 return false;
         }
     }
@@ -252,10 +276,21 @@ static bool effective(const fb_controller_t* c, double duty) {
     return fabs(duty) * FB_DUTY_TICKS >= 1 && fabs(duty) > c->cfg.deadband;
 }
 
+/** \brief           Use the same truncation as the PWM compare register. */
+static bool above_half(double duty) {
+    return (unsigned)(fabs(duty) * FB_DUTY_TICKS) > FB_DUTY_TICKS / 2;
+}
+
 /** \brief           Integrate the old command through a sample or write. */
 static void accrue(fb_controller_t* c, int i, uint64_t now) {
     bool driven = effective(c, c->duty[i]);
     uint64_t span = now - c->applied_at[i];
+    if (c->cfg.local_manual && above_half(c->duty[i]))
+        c->high_us[i] = span > UINT32_MAX - c->high_us[i]
+                            ? UINT32_MAX
+                            : c->high_us[i] + (uint32_t)span;
+    else
+        c->high_us[i] = 0;
     double dt = span * 1e-6;
     double speed = fabs(c->target[i]);
     if (c->cfg.min_gain_mps > 0) {
@@ -288,11 +323,30 @@ static void accrue(fb_controller_t* c, int i, uint64_t now) {
 static void progress(fb_controller_t* c, int i, uint64_t now) {
     accrue(c, i, now);
     if (c->quiet_us[i] >= 50000 || c->direction[i] * c->measured[i] > 0) {
+        c->high_us[i] = 0;
         c->stall_us[i] = 0;
         c->stall_distance[i] = 0;
         if (c->quiet_us[i] >= 50000 && c->supported_mps[i] > 0)
             c->supported_mps[i] = 0;
     }
+}
+
+/** \brief           Ramp only during the first motion from rest. An encoder
+ *                  edge in either direction retires assistance for this arm.
+ *                  Do not raise PI output on release or an opposing request.
+ */
+static void launch(const fb_controller_t* c, int i, double request, uint32_t dt,
+                   double* duty) {
+    if (!(c->launch_mask & (1u << i)) ||
+        request * (*duty * c->cfg.motor_sign[i]) <= 0)
+        return;
+    double scale = fmin(1., fabs(request) / .03);
+    double rise = 1.25e-6;
+    double floor = fmin(.25 * scale, c->stall_us[i] * rise);
+    floor = fmin(floor, fabs(c->duty[i]) + dt * rise);
+    floor = fmin(floor, c->duty_limit);
+    if (fabs(*duty) < floor)
+        *duty = copysign(floor, *duty);
 }
 
 /** \brief           Stage PI state until every channel commits. */
@@ -301,11 +355,24 @@ static bool compute(fb_controller_t* c, uint32_t dt, uint64_t now,
     const fb_calibration_t* g = &c->cfg;
     for (int i = 0; i < 4; ++i)
         progress(c, i, now);
-    if (!fb_plan_step(&c->planner, &g->g, &g->limits, c->cmd, target)) {
+    double request[4] = {0};
+    if ((c->launch_mask &&
+         !fb_motion_targets(&g->g, c->cmd, 0, 0, 1, request)) ||
+        !fb_plan_step(&c->planner, &g->g, &g->limits, c->cmd, target)) {
         halt(c, FB_BAD_COMMAND, now, false);
         return false;
     }
     for (int i = 0; i < 4; ++i) {
+        /* Account for the preceding physical output, even if the newly
+         * planned target would now be zero. Feedback at this sample wins. */
+        if (g->local_manual && c->high_us[i] >= FB_MANUAL_STALL_US) {
+            c->failed_wheel = (unsigned)i + 1;
+            c->stall.driven_us = c->high_us[i];
+            c->stall.duty = c->duty[i];
+            c->stall.target_mps = c->target[i];
+            halt(c, FB_STALLED, now, true);
+            return false;
+        }
         if (!(g->channel_mask & (1u << i)) || target[i] == 0) {
             c->reversing_us[i] = 0;
             continue;
@@ -329,7 +396,7 @@ static bool compute(fb_controller_t* c, uint32_t dt, uint64_t now,
             halt(c, FB_BAD_MATH, now, true);
             return false;
         }
-        double limit = g->max_duty;
+        double limit = c->duty_limit;
         if ((p + next > limit && e > 0) || (p + next < -limit && e < 0))
             next = c->integral[i];
         integral[i] = fmax(-limit, fmin(limit, next));
@@ -344,12 +411,18 @@ static bool compute(fb_controller_t* c, uint32_t dt, uint64_t now,
                 integral[i] * sign < 0)
                 integral[i] = 0;
         }
+        if (c->launch_mask)
+            launch(c, i, request[i], dt, &duty[i]);
         /* The next shutdown can complete as late as the next release
          * plus one transaction. Work with differences, even near wrap. */
         uint64_t reserve = 2 * FB_PERIOD_US - (now - c->prev_release);
-        if (effective(c, duty[i]) && c->stall_us[i] >= 300000 - reserve &&
+        if (!g->local_manual && effective(c, duty[i]) &&
+            c->stall_us[i] >= 300000 - reserve &&
             c->stall_distance[i] >= g->g.meters_per_count[i]) {
             c->failed_wheel = (unsigned)i + 1;
+            c->stall.driven_us = c->stall_us[i];
+            c->stall.duty = c->duty[i];
+            c->stall.target_mps = c->target[i];
             halt(c, FB_STALLED, now, true);
             return false;
         }
@@ -434,10 +507,15 @@ void fb_control_step(fb_controller_t* c, const fb_feedback_t* s,
     memcpy(c->counts, s->count, sizeof c->counts);
     c->previous = now;
     c->prev_release = s->release;
-    supervise(c, m, now);
-    if (c->state != FB_RUN ||
-        !compute(c, (uint32_t)dt, now, target, integral, duty))
+    bool powered = s->supply_ready && s->supply_mv != 0;
+    supervise(c, m, now, powered);
+    if (c->state != FB_RUN)
         goto off;
+    if (!compute(c, (uint32_t)dt, now, target, integral, duty)) {
+        if (c->reason == FB_STALLED)
+            c->stall.supply_mv = s->supply_mv;
+        goto off;
+    }
     if (!guard(c, s, a))
         goto off;
     for (unsigned i = 0; i < 4; ++i) {
@@ -453,6 +531,8 @@ void fb_control_step(fb_controller_t* c, const fb_feedback_t* s,
         /* The previous target and duty own the entire hold, including
          * the interval between feedback and this write acknowledgement. */
         accrue(c, i, c->checked_us);
+        if (!above_half(duty[i]) || duty[i] * c->duty[i] <= 0)
+            c->high_us[i] = 0;
         if (duty[i]) {
             int sign = target[i] > 0 ? 1 : -1;
             if (c->cfg.min_gain_mps > 0 && c->direction[i] &&
@@ -485,6 +565,7 @@ void fb_control_off(fb_controller_t* c, const fb_actuator_t* a) {
     memset(c->integral, 0, sizeof c->integral);
     memset(c->duty, 0, sizeof c->duty);
     memset(c->stall_us, 0, sizeof c->stall_us);
+    memset(c->high_us, 0, sizeof c->high_us);
     memset(c->reversing_us, 0, sizeof c->reversing_us);
     c->disabled = a->off(a->ctx);
     memset(c->stall_distance, 0, sizeof c->stall_distance);

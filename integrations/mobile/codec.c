@@ -29,6 +29,7 @@ enum {
     MODE,
     SSID,
     PASSWORD,
+    DUTY_PCT,
     X,
     Y,
     YAW,
@@ -41,10 +42,26 @@ enum {
 #define OWNER  (LINK | BIT(LEASE))
 #define TIMED  (OWNER | BIT(TICKET))
 
-static const char* const s_fields[FIELDS] = {
-    "v",         "type",     "id", "session", "key", "lease",          "ticket",
-    "arm_epoch", "seq",      "vx", "vy",      "wz",  "config_version", "mode",
-    "ssid",      "password", "x",  "y",       "yaw"};
+static const char* const s_fields[FIELDS] = {"v",
+                                             "type",
+                                             "id",
+                                             "session",
+                                             "key",
+                                             "lease",
+                                             "ticket",
+                                             "arm_epoch",
+                                             "seq",
+                                             "vx",
+                                             "vy",
+                                             "wz",
+                                             "config_version",
+                                             "mode",
+                                             "ssid",
+                                             "password",
+                                             "duty_pct",
+                                             "x",
+                                             "y",
+                                             "yaw"};
 
 static const struct {
     const char* type;
@@ -189,6 +206,12 @@ const char* fb_decode(const char* bytes, size_t size, fb_command_t* cmd) {
         ++op;
     if (op == FB_SYNC)
         mask &= ~BIT(TICKET);
+    if (op == FB_ARM && (mask & BIT(DUTY_PCT))) {
+        if (value[DUTY_PCT] < 1 || value[DUTY_PCT] > 100)
+            return "RANGE";
+        cmd->duty_pct = (unsigned)value[DUTY_PCT];
+        mask &= ~BIT(DUTY_PCT);
+    }
     if (op > FB_CANCEL || s_commands[op].mask != mask)
         return "FIELD";
     cmd->op = (fb_operation_t)op;

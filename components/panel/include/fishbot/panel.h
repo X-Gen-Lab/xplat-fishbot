@@ -42,10 +42,11 @@ typedef enum {
     FB_TIMER_FAILED
 } fb_boot_t;
 
-/** \brief           Public service address only, never network secrets. */
+/** \brief           Local OLED copy. Never serialize the one-use code. */
 typedef struct {
     char name[21], address[16];
     bool available, ap, secure;
+    uint32_t pin;
 } fb_web_info_t;
 
 typedef struct {

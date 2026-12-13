@@ -25,11 +25,16 @@ typedef struct {
     unsigned fault_write_mask;
     uint32_t off_failures, timing_faults;
     bool off_failed, timing_failed;
-    bool commissioned, disabled, odom_valid;
+    bool commissioned, local_manual, disabled, odom_valid;
+    bool supply_ready;
+    uint32_t supply_mv;
+    fb_stall_t stall;
+    unsigned no_progress;
+    uint32_t high_us;
     fb_drive_state_t state;
     fb_drive_reason_t reason;
     fb_planar_t pose, twist;
-    double measured[4], target[4], duty[4];
+    double measured[4], target[4], duty[4], duty_limit;
     bool stationary;
     float pose_cov[9], twist_cov[9];
     bool imu_fused;
@@ -90,6 +95,12 @@ bool fb_mobile_submit(const fb_mailbox_t* message);
 #ifdef FISHBOT_MOBILE
 /** \brief           Initialize network settings before control release. */
 void fb_mobile_start(void);
+
+/**
+ * \brief           Check provisioned AP authority before the first cycle.
+ * \return          True for the board-bound standalone manual service.
+ */
+bool fb_mobile_manual(void);
 
 /**
  * \brief           Copy network identity without waiting in sensing context.

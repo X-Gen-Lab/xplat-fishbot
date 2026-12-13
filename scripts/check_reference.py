@@ -37,8 +37,10 @@ def main():
     image = (ROOT / "boards/fishbot_4wd_v2/fishbot-4wd-v2.jpg").read_bytes()
     require(hashlib.sha256(image).hexdigest() == DRAWING, "board drawing")
     settings, *rows = compiled_profile()
-    require(settings == [0, 1, TABLE["sonar.trig"], TABLE["sonar.echo"], 0, 0, 1, 2, 3]
+    require(settings == [0, 1, TABLE["sonar.trig"], TABLE["sonar.echo"], TABLE["supply.sense"], 0, 0, 1, 2, 3]
             and pins["commissioned"] is False, "disabled profile or sonar")
+    require(pins["voltage"]["adc"] == TABLE["supply.sense"] and
+            pins["voltage"]["official_scale"] == 5.02, "supply divider")
     require(len(pins["motors"]) == 4, "connector count")
 
     for index, record in enumerate(pins["motors"]):

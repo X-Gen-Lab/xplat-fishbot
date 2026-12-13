@@ -109,7 +109,7 @@
 <div class="split">
 <div class="panel"><h2>当前连接</h2><dl id="device-info"></dl></div>
 <div class="panel"><h2>能力与权限</h2><dl id="capabilities"></dl>
-<form id="pair" hidden><label>设备配对密钥<input id="key" autocomplete="off" required type="password" maxlength="64"></label><button class="primary">认证</button></form>
+<form id="pair" hidden><label><span id="key-label">设备配对密钥</span><input id="key" autocomplete="off" required type="password" maxlength="64"></label><button class="primary">认证</button></form>
 <p id="auth-hint"></p></div>
 </div>
 </section>
@@ -145,6 +145,22 @@
 
 <section id="options" hidden>
 <div class="title"><h1>设置</h1><button id="export">导出诊断</button></div>
+<div class="panel tuning">
+<div class="section-title"><h2>手动驾驶</h2><button id="reset-drive">恢复默认</button></div>
+<div class="split">
+<div>
+<label for="speed-scale">摇杆速度 <output id="speed-pct" for="speed-scale">30%</output></label>
+<input id="speed-scale" type="range" min="1" max="100" value="30" step="1" disabled>
+<p id="speed-hint">等待设备报告速度范围</p>
+</div>
+<div id="duty-control" hidden>
+<label for="duty-scale">电机占空比上限 <output id="duty-pct" for="duty-scale">—</output></label>
+<input id="duty-scale" type="range" min="1" max="100" step="1" disabled>
+<p id="duty-hint"></p>
+</div>
+</div>
+<p id="drive-prefs" role="status"></p>
+</div>
 <div class="split">
 <div class="panel"><h2>无线网络</h2><p id="config-hint"></p>
 <form id="wifi" hidden>
@@ -159,7 +175,7 @@
 <div class="panel"><h2>操作边界</h2>
 <p>连接不代表获得控制权。只有底盘确认运动许可后，摇杆才会生效。松手、切页或失焦都会撤销当前请求。失联后须重新申请。</p>
 <p>软件停止依赖通信和控制器响应，不能替代物理急停。关断确认仅表示驱动软件返回成功。锁存故障不能从此页面解除。</p>
-<p>未签收硬件仅可观测。测量缺失、过期或未标定时显示「—」。</p></div>
+<p>本车现场手动模式使用名义参数估算速度。测量缺失或过期时显示「—」。</p></div>
 </div>
 <div class="panel"><h2>近期事件</h2><ol id="events"></ol></div>
 </section>

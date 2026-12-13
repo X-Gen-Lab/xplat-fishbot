@@ -110,6 +110,7 @@ void printf_if_unexpected(const char* tag, const char* text, ...);
 int nvs_open(const char* ns, unsigned mode, nvs_handle_t* handle);
 int nvs_get_str(nvs_handle_t handle, const char* key, char* dest, size_t* size);
 int nvs_get_u8(nvs_handle_t handle, const char* key, uint8_t* value);
+int nvs_get_u64(nvs_handle_t handle, const char* key, uint64_t* value);
 int nvs_get_blob(nvs_handle_t h, const char* key, void* out, size_t* size);
 int nvs_set_blob(nvs_handle_t h, const char* key, const void* p, size_t size);
 int nvs_commit(nvs_handle_t handle);

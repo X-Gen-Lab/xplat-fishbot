@@ -132,6 +132,38 @@ static void send(fb_rig_t* r, double vx) {
     r->m.has_drive = true;
 }
 
+/** \brief           An ARM ceiling never expands PI output or survives STOP. */
+static void duty_ceiling(void) {
+    fb_rig_t r;
+    start(&r, true);
+    r.m.has_enable = true;
+    r.m.enable = make(&r, r.c.idle_token, 0);
+    r.m.arm_duty_pct = 7;
+    step(&r);
+    assert(r.c.state == FB_ARMED && r.c.duty_limit == .07 && !r.writes);
+    r.m.arm_duty_pct = 25;
+    send(&r, .3);
+    step(&r);
+    assert(r.c.state == FB_RUN && r.c.duty_limit == .07 && r.writes == 4);
+    for (int i = 0; i < 4; ++i)
+        assert(fabs(r.c.duty[i]) == .07 && fabs(r.c.integral[i]) <= .07);
+    r.m.revoke = true;
+    step(&r);
+    assert(r.c.state == FB_STOP && r.c.disabled && r.c.duty_limit == .25);
+    start(&r, true);
+    r.m.enable = make(&r, r.c.idle_token, 0);
+    r.m.has_enable = true;
+    r.m.arm_duty_pct = 26;
+    step(&r);
+    assert(r.c.reason == FB_BAD_COMMAND && r.c.disabled && !r.writes);
+    start(&r, false);
+    r.m.enable = make(&r, r.c.idle_token, 0);
+    r.m.has_enable = true;
+    r.m.arm_duty_pct = 1;
+    step(&r);
+    assert(r.c.state == FB_IDLE && !r.c.arm_epoch && !r.writes);
+}
+
 /** \brief           Check command age, overflow and expiry equality. */
 static void windows(void) {
     fb_request_t r = {0};
@@ -630,13 +662,152 @@ static void stall_budget(void) {
     puts("PASS observable stall budget with jitter and delayed zero writes");
 }
 
+/** \brief           Only a mobile owner can use the local manual profile. */
+static void local_manual(void) {
+    fb_rig_t r;
+    start(&r, false);
+    fb_calibration_t cfg = s_standard;
+    cfg.commissioned = false;
+    cfg.local_manual = true;
+    fb_control_init(&r.c, &cfg);
+    assert(r.c.state == FB_FAULT);
+    cfg.g.type = FB_MECANUM_X;
+    cfg.max_duty = 1;
+    cfg.channel_mask = 1;
+    fb_control_init(&r.c, &cfg);
+    assert(r.c.state == FB_FAULT);
+    cfg.channel_mask = 15;
+    fb_control_init(&r.c, &cfg);
+    wait_steps(&r, 12);
+    assert(r.c.state == FB_IDLE && !r.c.idle_token && !r.writes);
+    r.m.mobile = true;
+    r.f.supply_mv = 4870;
+    ++r.m.session;
+    r.m.revoke = true;
+    wait_steps(&r, 12);
+    assert(!r.c.idle_token && !r.writes);
+    r.f.supply_mv = 11700;
+    r.f.supply_ready = true;
+    ++r.m.session;
+    r.m.revoke = true;
+    wait_steps(&r, 12);
+    assert(r.c.idle_token && !r.c.cfg.commissioned && r.c.disabled);
+    r.m.arm_duty_pct = 100;
+    r.m.enable = make(&r, r.c.idle_token, 0);
+    r.m.has_enable = true;
+    step(&r);
+    assert(r.c.state == FB_ARMED && !r.writes && r.c.duty_limit == 1);
+    send(&r, .1);
+    step(&r);
+    assert(r.c.state == FB_RUN && r.writes == 4);
+    r.m.mobile = false;
+    send(&r, .1);
+    step(&r);
+    assert(!r.writes && r.c.disabled && !r.c.arm_epoch);
+    puts("PASS local manual permission follows the mobile mailbox owner");
+}
+
+/** \brief           Fixed responses with real 100 Hz supervision. */
+static void manual_start(fb_rig_t* r, unsigned limit) {
+    start(r, false);
+    fb_calibration_t cfg = s_standard;
+    cfg.commissioned = false;
+    cfg.local_manual = true;
+    cfg.g.type = FB_MECANUM_X;
+    cfg.kp = 2;
+    cfg.ki = 0;
+    cfg.max_duty = 1;
+    r->m.mobile = true;
+    r->f.supply_mv = 11700;
+    r->f.supply_ready = true;
+    fb_control_init(&r->c, &cfg);
+    wait_steps(r, 12);
+    r->m.arm_duty_pct = limit;
+    r->m.enable = make(r, r->c.idle_token, 0);
+    r->m.has_enable = true;
+    step(r);
+    assert(!r->writes && r->c.state == FB_ARMED);
+}
+
+/** \brief           Quantized PWM, continuous elapsed time and wheel locality.
+ */
+static void manual_stall(void) {
+    fb_rig_t r;
+    manual_start(&r, 100);
+    for (unsigned k = 0; k < 450; ++k) {
+        send(&r, k < 220 ? .25 : .2509);
+        step(&r);
+        assert(r.c.state == FB_RUN && !r.c.high_us[0] &&
+               (unsigned)(fabs(r.c.duty[0]) * 500) == 250);
+    }
+    for (int j = 0; j < 2; ++j) {
+        for (int k = 0; k < 200; ++k) {
+            send(&r, .251);
+            step(&r);
+            assert(r.c.state == FB_RUN &&
+                   r.c.high_us[0] == (unsigned)k * 10000);
+        }
+        if (!j) {
+            /* Reset with one sample below threshold before two seconds. */
+            for (int i = 0; i < 4; ++i)
+                r.f.count[i] += r.c.cfg.encoder_sign[i];
+            send(&r, .25);
+            step(&r);
+            assert(r.c.state == FB_RUN && !r.c.high_us[0]);
+        }
+    }
+    for (int i = 0; i < 4; ++i)
+        if (i != 1)
+            r.f.count[i] += r.c.cfg.encoder_sign[i];
+    send(&r, .251);
+    step(&r);
+    assert(r.c.state == FB_FAULT && r.c.reason == FB_STALLED &&
+           r.c.failed_wheel == 2 && r.c.stall.driven_us == 2000000 &&
+           r.c.stall.supply_mv == 11700 && r.c.disabled && !r.writes);
+    step(&r);
+    assert(r.c.stall.driven_us == 2000000 && !r.c.high_us[1]);
+    manual_start(&r, 100);
+    for (unsigned k = 0; k < 370; ++k) {
+        send(&r, k == 167 ? -.25 : -.3);
+        step(&r);
+        assert(r.c.high_us[0] == (k < 167    ? k
+                                  : k <= 168 ? 0
+                                             : k - 168) *
+                                     10000);
+        if (k == 367)
+            break;
+        assert(r.c.state == FB_RUN);
+    }
+    r.f.supply_ready = false;
+    send(&r, -.3);
+    step(&r);
+    assert(r.c.disabled && !r.writes && !r.c.arm_epoch && !r.c.faults);
+    manual_start(&r, 17);
+    for (unsigned k = 0; k < 250; ++k) {
+        send(&r, .03);
+        step(&r);
+        assert(r.c.state == FB_RUN && fabs(r.c.duty[0]) <= .17);
+    }
+    assert(fabs(r.c.duty[0]) == .17);
+    ++r.f.count[0];
+    send(&r, .03);
+    step(&r);
+    assert(!(r.c.launch_mask & 1) && fabs(r.c.duty[0]) < .06 &&
+           fabs(r.c.duty[1]) == .17);
+    puts("PASS manual 250/251 ticks, exact 2s, independent reset, launch cap "
+         "and power loss");
+}
+
 /** \brief           Exercise command age, output gates and feedback limits. */
 int main(void) {
+    local_manual();
+    manual_stall();
     stall_budget();
     shutdown_history();
     quiet_feedback();
     wrap();
     windows();
+    duty_ceiling();
     permission();
     failures();
     monotonic();
