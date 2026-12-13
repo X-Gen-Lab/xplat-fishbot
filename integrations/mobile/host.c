@@ -28,7 +28,7 @@ static fb_plant_t s_model;
 static pthread_t s_thread;
 static bool s_done;
 static unsigned s_fault;
-static uint64_t s_expires; /* Exclusively owned by the control worker. */
+static uint64_t s_guard; /* Exclusively owned by the control worker. */
 
 /** \brief           All transport events use Linux monotonic microseconds. */
 static uint64_t clock_us(void) {
@@ -108,14 +108,14 @@ static void publish(const fb_plant_t* p, uint64_t now, unsigned missed) {
 
 /** \brief           Keep live revocation effective after mailbox take. */
 static bool revoked(void* ctx) {
-    return fb_mailbox_cancelled(ctx) || (s_expires && clock_us() >= s_expires);
+    return fb_mailbox_cancelled(ctx) || clock_us() >= s_guard;
 }
 
 /** \brief           Independent worker, never wait for a network task. */
 static void* control(void* arg) {
     fb_plant_t* p = arg;
     uint64_t next = clock_us();
-    s_expires = 0;
+    uint64_t expires = 0;
     unsigned missed = 0;
     for (;;) {
         next += FB_PERIOD_US;
@@ -136,21 +136,26 @@ static void* control(void* arg) {
             next = now;
             ++missed;
         }
-        if (s_expires && now >= s_expires)
+        s_guard = next + FB_PERIOD_US;
+        if (expires && expires < s_guard)
+            s_guard = expires;
+        if (now >= s_guard)
             m.revoke = true;
         if (m.has_drive || m.has_enable) {
             fb_request_t* r = m.has_drive ? &m.drive : &m.enable;
-            s_expires = r->deadline;
-            if (s_expires <= now || r->received > now)
+            expires = r->deadline;
+            if (expires < s_guard)
+                s_guard = expires;
+            if (expires <= now || r->received > now)
                 m.revoke = true;
             else {
                 /* Age already consumed stays consumed even after a pause. */
                 r->received = p->now + FB_PERIOD_US;
-                r->deadline = r->received + (s_expires - now);
+                r->deadline = r->received + (expires - now);
             }
         }
         if (m.revoke)
-            s_expires = 0;
+            expires = 0;
         if (p->control.state == FB_RUN) {
             p->invalid = s_fault == 1;
             p->fail_write = s_fault == 2 ? 2 : 0;
@@ -161,7 +166,7 @@ static void* control(void* arg) {
         fb_plant_step(p, &m);
         if (p->control.state == FB_IDLE || p->control.state == FB_STOP ||
             p->control.state == FB_FAULT)
-            s_expires = 0;
+            expires = 0;
         publish(p, now, missed);
         if (done || error)
             return NULL;
