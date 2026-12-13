@@ -9,10 +9,19 @@
 
 #include "mailbox.h"
 #include "app.h"
+#ifdef FB_LINUX
+#include <pthread.h>
+#define portENTER_CRITICAL(lock) pthread_mutex_lock(lock)
+#define portEXIT_CRITICAL(lock)  pthread_mutex_unlock(lock)
+static pthread_mutex_t s_lock = PTHREAD_MUTEX_INITIALIZER;
+#else
 #include "freertos/FreeRTOS.h"
 
 static portMUX_TYPE s_lock = portMUX_INITIALIZER_UNLOCKED;
+#endif
 static fb_mailbox_t s_pending;
+static uint64_t s_ros_session;
+static bool s_mobile;
 #ifdef FISHBOT_ROS
 static fb_link_t s_link = {.state = FB_LINK_WAIT_NET};
 #else
@@ -21,6 +30,11 @@ static fb_link_t s_link = {.state = FB_LINK_LOCAL};
 
 void fb_link_session(uint64_t session) {
     portENTER_CRITICAL(&s_lock);
+    s_ros_session = session;
+    if (s_mobile) {
+        portEXIT_CRITICAL(&s_lock);
+        return;
+    }
     /* Repeated loss is idempotent. Never discard an unconsumed revoke. */
     bool revoke = session || s_pending.session || s_pending.revoke;
     s_pending = (fb_mailbox_t){.session = session, .revoke = revoke};
@@ -29,13 +43,15 @@ void fb_link_session(uint64_t session) {
 
 void fb_link_enable(const fb_request_t* request) {
     portENTER_CRITICAL(&s_lock);
-    s_pending.enable = *request;
-    s_pending.has_enable = true;
+    if (!s_mobile && !s_pending.revoke) {
+        s_pending.enable = *request;
+        s_pending.has_enable = true;
+    }
     portEXIT_CRITICAL(&s_lock);
 }
 
-void fb_link_drive(const fb_request_t* request) {
-    portENTER_CRITICAL(&s_lock);
+/** \brief           Only compare frames within the selected producer. */
+static void latest(const fb_request_t* request) {
     if (s_pending.has_drive && (s_pending.drive.session != request->session ||
                                 s_pending.drive.token != request->token ||
                                 s_pending.drive.seq >= request->seq)) {
@@ -44,12 +60,52 @@ void fb_link_drive(const fb_request_t* request) {
         s_pending.drive = *request;
         s_pending.has_drive = true;
     }
+}
+
+void fb_link_drive(const fb_request_t* request) {
+    portENTER_CRITICAL(&s_lock);
+    if (!s_mobile && !s_pending.revoke)
+        latest(request);
     portEXIT_CRITICAL(&s_lock);
+}
+
+bool fb_mobile_submit(const fb_mailbox_t* message) {
+    bool accepted = false;
+    portENTER_CRITICAL(&s_lock);
+    if (message->revoke) {
+        s_mobile = false;
+        s_pending = (fb_mailbox_t){.session = s_ros_session, .revoke = true};
+        accepted = true;
+    } else if (!message->has_enable && !message->has_drive) {
+        if (message->session && !s_mobile && !s_pending.revoke &&
+            !s_pending.has_enable && !s_pending.has_drive) {
+            s_mobile = true;
+            s_pending =
+                (fb_mailbox_t){.session = message->session, .revoke = true};
+            accepted = true;
+        }
+    } else if (s_mobile && !s_pending.revoke &&
+               message->session == s_pending.session) {
+        if (message->has_enable && !message->has_drive &&
+            message->enable.session == message->session &&
+            !s_pending.has_enable) {
+            s_pending.has_enable = true;
+            s_pending.enable = message->enable;
+            accepted = true;
+        } else if (message->has_drive && !message->has_enable &&
+                   message->drive.session == message->session) {
+            latest(&message->drive);
+            accepted = !s_pending.revoke;
+        }
+    }
+    portEXIT_CRITICAL(&s_lock);
+    return accepted;
 }
 
 void fb_link_stop(void) {
     portENTER_CRITICAL(&s_lock);
-    s_pending.revoke = true;
+    if (!s_mobile)
+        s_pending = (fb_mailbox_t){.revoke = true, .session = s_ros_session};
     portEXIT_CRITICAL(&s_lock);
 }
 

@@ -11,6 +11,15 @@
 
 enum { FB_CLIENTS = 4, FB_INPUT = 512, FB_OUTPUT = 2048 };
 
+typedef enum {
+    FB_SOURCE_NONE,
+    FB_SOURCE_MOBILE_WIFI,
+    FB_SOURCE_MOBILE_BLE,
+    FB_SOURCE_ROS_TELEOP,
+    FB_SOURCE_ROS_NAVIGATION,
+    FB_SOURCE_SERVICE
+} fb_source_t;
+
 typedef struct {
     const char *name, *mode, *network, *key;
     bool motion, mecanum, local, navigation;
@@ -18,7 +27,10 @@ typedef struct {
     uint32_t (*random)(void);
     bool (*configure)(bool ap, const char* ssid, const char* password,
                       uint32_t version);
-    bool (*navigate)(bool cancel, double x, double y, double yaw);
+    bool (*navigate)(bool cancel, double x, double y, double yaw,
+                     uint64_t issued);
+    bool (*navigating)(void);
+    bool (*submit)(const fb_mailbox_t* message);
     unsigned heap, largest, stack;
 } fb_mobile_options_t;
 

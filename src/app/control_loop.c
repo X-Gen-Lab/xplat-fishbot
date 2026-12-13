@@ -84,6 +84,10 @@ static void status(fb_control_snapshot_t* out, const fb_controller_t* c,
     out->timing_failed = c->timing_failed;
     out->timing_faults = c->timing_faults;
     out->disabled = c->disabled;
+    out->stationary = c->disabled && c->quiet_since && now >= c->quiet_since &&
+                      now - c->quiet_since >= 100000;
+    memcpy(out->duty, c->duty, sizeof out->duty);
+    memcpy(out->target, c->target, sizeof out->target);
     out->odom_valid = c->odom_valid;
     out->imu_fused = c->odom_valid && c->estimate.imu_fused;
     if (!c->odom_valid)
