@@ -28,10 +28,12 @@ def build(out):
         sources.extend(path / item for item in spec["sources"])
         includes.extend("-I" + str(path / item) for item in spec["include_dirs"])
     runner = out / "simulator"
-    subprocess.run(["gcc", "-std=c99", "-Wall", "-Wextra", "-Werror", "-pedantic",
-                    "-O2", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
-                    "-no-pie", *includes, "-Isrc/app", *sources, "simulation/plant.c",
-                    "simulation/runner.c", "-lm", "-o", runner], cwd=ROOT, check=True)
+    common = ["gcc", "-std=c99", "-Wall", "-Wextra", "-Werror", "-pedantic",
+              "-O2", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+              "-no-pie", *includes, "-Isrc/app", "-Isimulation", *sources, "simulation/plant.c"]
+    for main, binary in (("simulation/runner.c", runner), ("tests/control/loaded_test.c", out / "loaded")):
+        subprocess.run([*common, main, "-lm", "-o", binary], cwd=ROOT, check=True)
+    subprocess.run([out / "loaded"], cwd=ROOT, check=True)
     return runner
 
 

@@ -573,8 +573,50 @@ static void quiet_feedback(void) {
     puts("PASS reversal after full quiet interval, jitter and feedback loss");
 }
 
+/** \brief           Include late legal samples and the shutdown callback. */
+static void stall_budget(void) {
+    for (unsigned jitter = 0; jitter <= 5000; jitter += 1000) {
+        fb_rig_t r;
+        arm(&r);
+        r.cost = 1;
+        r.off_cost = 3500;
+        uint64_t first = r.f.end + r.cost;
+        for (unsigned i = 0; i <= 30 && r.c.state != FB_FAULT; ++i) {
+            if (i == 29) {
+                r.f.start += jitter;
+                r.f.end += jitter;
+            }
+            send(&r, .05);
+            step(&r);
+        }
+        assert(r.c.state == FB_FAULT && r.c.reason == FB_STALLED);
+        assert(r.c.disabled && !r.c.arm_epoch && !r.c.write_mask);
+        assert(!r.c.timing_faults && r.time - first <= 300000);
+    }
+    fb_rig_t r;
+    arm(&r);
+    uint64_t held = 0;
+    for (int pulse = 0; pulse < 40; ++pulse) {
+        r.cost = 1;
+        send(&r, .05);
+        step(&r);
+        if (r.c.state != FB_RUN)
+            break;
+        uint64_t committed = r.time;
+        r.cost = 2449;
+        send(&r, 0);
+        step(&r);
+        held += r.time - committed;
+        assert(r.c.state == FB_RUN && !r.c.duty[3]);
+        assert(r.c.stall_us[3] == held && held <= 300000);
+    }
+    assert(r.c.disabled && r.c.reason == FB_STALLED && !r.c.timing_faults);
+    puts("PASS observable stall budget with jitter and delayed zero writes");
+}
+
 /** \brief           Exercise command age, output gates and feedback limits. */
 int main(void) {
+    stall_budget();
     shutdown_history();
     quiet_feedback();
     wrap();

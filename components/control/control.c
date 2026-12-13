@@ -252,6 +252,13 @@ static bool effective(const fb_controller_t* c, double duty) {
     return fabs(duty) * FB_DUTY_TICKS >= 1 && fabs(duty) > c->cfg.deadband;
 }
 
+/** \brief           Saturate time since confirmed effective writes. */
+static void charge(fb_controller_t* c, int i, uint64_t span) {
+    c->stall_us[i] = span > UINT32_MAX - c->stall_us[i]
+                         ? UINT32_MAX
+                         : c->stall_us[i] + (uint32_t)span;
+}
+
 /** \brief           Count only time under a previously committed demand. */
 static void progress(fb_controller_t* c, int i, uint64_t now) {
     bool driven = effective(c, c->duty[i]);
@@ -273,18 +280,16 @@ static void progress(fb_controller_t* c, int i, uint64_t now) {
         /* For long decays the linear bound reaches zero early. */
         double average =
             goal < start && dt > c->cfg.min_tau_s ? goal : (start + end) * .5;
-        speed = fmin(speed, average);
+        speed = fmin(speed, fmax(0., average));
     }
     if (c->quiet_us[i] >= 50000 || c->direction[i] * c->measured[i] > 0) {
         c->stall_us[i] = 0;
         c->stall_distance[i] = 0;
-        if (c->quiet_us[i] >= 50000)
+        if (c->quiet_us[i] >= 50000 && c->supported_mps[i] > 0)
             c->supported_mps[i] = 0;
     } else if (driven) {
         c->stall_distance[i] += speed * dt;
-        c->stall_us[i] = span > UINT32_MAX - c->stall_us[i]
-                             ? UINT32_MAX
-                             : c->stall_us[i] + (uint32_t)span;
+        charge(c, i, span);
     }
     c->applied_at[i] = now;
 }
@@ -339,9 +344,10 @@ static bool compute(fb_controller_t* c, uint32_t dt, uint64_t now,
                 integral[i] * sign < 0)
                 integral[i] = 0;
         }
-        /* Refuse another full hold if it would reach the 300 ms budget.
-         * A sub-count request alone cannot prove missing feedback. */
-        if (effective(c, duty[i]) && c->stall_us[i] >= 300000 - FB_PERIOD_US &&
+        /* The next shutdown can complete as late as the next release
+         * plus one transaction. Work with differences, even near wrap. */
+        uint64_t reserve = 2 * FB_PERIOD_US - (now - c->prev_release);
+        if (effective(c, duty[i]) && c->stall_us[i] >= 300000 - reserve &&
             c->stall_distance[i] >= g->g.meters_per_count[i]) {
             c->failed_wheel = (unsigned)i + 1;
             halt(c, FB_STALLED, now, true);
@@ -443,10 +449,24 @@ void fb_control_step(fb_controller_t* c, const fb_feedback_t* s,
         c->write_mask |= 1u << i;
         if (!guard(c, s, a))
             goto off;
-        if (effective(c, duty[i]) && !effective(c, c->duty[i]))
+        bool was_driven = effective(c, c->duty[i]);
+        bool driven = effective(c, duty[i]);
+        if (driven && !was_driven)
             c->applied_at[i] = c->checked_us;
-        if (duty[i])
-            c->direction[i] = c->target[i] > 0 ? 1 : -1;
+        if (!driven && was_driven)
+            charge(c, i, c->checked_us - now);
+        if (duty[i]) {
+            int sign = c->target[i] > 0 ? 1 : -1;
+            if (c->cfg.min_gain_mps > 0 && c->direction[i] &&
+                sign != c->direction[i]) {
+                /* During unpowered decay the speed magnitude decreases.
+                 * Less than one count over the quiet interval bounds the
+                 * remaining opposing speed by distance / time. */
+                c->supported_mps[i] =
+                    -c->cfg.g.meters_per_count[i] * 1e6 / c->quiet_us[i];
+            }
+            c->direction[i] = sign;
+        }
     }
     memcpy(c->duty, duty, sizeof duty);
     memcpy(c->integral, integral, sizeof integral);
