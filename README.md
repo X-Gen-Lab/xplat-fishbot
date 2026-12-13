@@ -15,7 +15,7 @@ bash scripts/web.sh build
 bash scripts/mobile.sh
 ```
 
-本机打开 http://127.0.0.1:8765/。在设备页核对虚拟底盘，进入控制页申请控制权、等待静止和就绪，再申请运动许可。松手撤销。手机经可信 HTTPS 接入时参见[虚拟底盘](docs/host.md)和[实物接入](docs/network.md)。本车在 [现场手动模式](docs/network.md) 使用固定热点，无需证书。
+本机打开 http://127.0.0.1:8765/。在设备页核对虚拟底盘，进入控制页申请控制权、等待静止和就绪，再申请运动许可。松手撤销。手机经可信 HTTPS 接入时参见[虚拟底盘](docs/host.md)和[实物接入](docs/network.md)。本车在 [现场手动模式](docs/network.md) 使用固定热点，无需证书。本车在[手动驾驶设置](docs/web.md)可选悬空正向上限 31.1 cm/s。普通松手会关断输出，默认保留控制权 2 分钟。
 
 [操作手册](docs/web.md) · [协议 v1](docs/mobile-protocol.md) · [仲裁决定](docs/decisions/0003-mobile.md) · [版本说明](docs/release-4.0.0.md)
 

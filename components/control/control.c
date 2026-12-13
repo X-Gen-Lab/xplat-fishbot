@@ -42,6 +42,10 @@ static bool configured(const fb_calibration_t* g) {
         return false;
     double speeds[4];
     double peak = g->g.max_mps;
+    if (g->ff_knee_mps &&
+        !(g->ff_blend_mps > 0 && g->ff_knee_mps >= g->ff_blend_mps &&
+          g->ff_knee_mps < peak))
+        return false;
     if ((g->ff_offset || g->ff_blend_mps || g->ff_quadratic) &&
         !(g->local_manual && g->ff_offset >= 0 && g->ff_quadratic >= 0 &&
           g->ff_blend_mps > 0 && g->ff_blend_mps <= peak &&
@@ -267,8 +271,17 @@ static double feedforward(const fb_calibration_t* g, double speed) {
     if (!g->ff_blend_mps || !speed)
         return 0;
     double blend = fmin(1., fabs(speed) / g->ff_blend_mps);
-    return copysign(g->ff_offset * blend + g->ff_quadratic * speed * speed,
-                    speed);
+    double u = g->ff_offset * blend + g->ff_quadratic * speed * speed;
+    if (g->ff_knee_mps && fabs(speed) > g->ff_knee_mps) {
+        /* Preserve the original curve and slope through the old limit.
+         * The measured common full-speed point uses the remaining range. */
+        double top = g->g.max_mps;
+        double x = (fabs(speed) - g->ff_knee_mps) / (top - g->ff_knee_mps);
+        double headroom =
+            g->max_duty - (g->ff_offset + g->ff_quadratic * top * top);
+        u += headroom * x * x;
+    }
+    return copysign(u, speed);
 }
 
 bool fb_control_retune(fb_controller_t* c, double kp, double ki) {
@@ -532,9 +545,20 @@ void fb_control_step(fb_controller_t* c, const fb_feedback_t* s,
     supervise(c, m, now, powered);
     if (c->state != FB_RUN)
         goto off;
+    /* A manual zero is the joystick deadman. Drop the ramp immediately,
+     * still checking feedback and the preceding high-duty interval. */
+    bool neutral = c->cfg.local_manual && !c->cmd.x && !c->cmd.y && !c->cmd.yaw;
+    if (neutral && !fb_plan_init(&c->planner, &c->cfg.limits)) {
+        halt(c, FB_BAD_CONFIG, now, true);
+        goto off;
+    }
     if (!compute(c, (uint32_t)dt, now, target, integral, duty)) {
         if (c->reason == FB_STALLED)
             c->stall.supply_mv = s->supply_mv;
+        goto off;
+    }
+    if (neutral) {
+        memset(c->target, 0, sizeof c->target);
         goto off;
     }
     if (!guard(c, s, a))

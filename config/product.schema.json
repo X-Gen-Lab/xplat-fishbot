@@ -45,8 +45,9 @@
     "manual_response": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["accel_mps2", "jerk_mps3", "kp", "ki", "kd", "offset", "blend_mps", "quadratic"],
+      "required": ["wheel_mps", "accel_mps2", "jerk_mps3", "kp", "ki", "kd", "offset", "blend_mps", "quadratic"],
       "properties": {
+        "wheel_mps": {"$ref": "#/definitions/speed"},
         "accel_mps2": {"$ref": "#/definitions/speed"},
         "jerk_mps3": {"type": "number", "minimum": 0.01, "maximum": 20000},
         "kp": {"type": "number", "minimum": 0.5, "maximum": 4},

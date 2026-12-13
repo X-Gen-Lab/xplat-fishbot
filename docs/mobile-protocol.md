@@ -10,7 +10,7 @@
 | HELLO / DEVICE_INFO | 无 | DEVICE_INFO，含 name、firmware、mode（host/mobile/hybrid/ros）、network、simulated、commissioned、manual、motion、auth_required、authenticated、navigation、configurable、mecanum、config_version、linear、yaw |
 | AUTH | key 字符串，现场手动使用 8 位一次性数字 | ACK，失败返回 ERROR |
 | TIME_SYNC | 可选 ticket，导航续租必须携带 | TIME_SYNC，ticket 为本会话不可预测的短期编号，issued_us 为单调微秒 |
-| CLAIM_CONTROL | 无 | ACK 带 lease，等 TELEMETRY 的 ready 才能 ARM |
+| CLAIM_CONTROL | 专用热点可带 idle_s | ACK 带 lease，等 TELEMETRY 的 ready 才能 ARM |
 | ARM | lease、ticket、可选 duty_pct、可选整组 kp100、ki100、kd1000 | 零速度申请，ACK 只确认入队，等 ARMED、arm_epoch 和本轮限幅回读 |
 | DRIVE | lease、ticket、arm_epoch、seq、vx、vy、wz | ACK 入队，执行看 last_seq |
 | RELEASE | lease | ACK 撤销，结果看 disabled 和 state |
@@ -61,7 +61,8 @@ AP 名由设备标识确定。提交匹配的原版本，成功递增一次，�
 
 ## 失效和重试
 
-- 待命租约上限 5 s。每个连接仅保留最近 8 张票。请求凭据签发时刻不得早于租约、已用票据和 ARM 确认边界。速度有效期从签发算起，服务端和控制器均检查，绝不按接收时间重新起算。
+- 本车专用热点的 DEVICE_INFO 报告 `idle_s=120`、`linear=0.311`、`yaw=1.582697`。CLAIM_CONTROL 可选整数 `idle_s` 取 30、120、300、600。持有者的遥测 `idle_left_s` 按秒向上取整。计时从申请开始，ARM 和有效非零 DRIVE 重置空闲时钟，零速心跳不重置。到期撤销。普通松手发送零速 DRIVE，留在 RUN，保持许可与 PID。等待 last_seq 覆盖归零帧、disabled 为真且 write_mask 为零，才再次发出非零速度。
+- 申请后、ARM 前，带上述参数的连接用有效 TIME_SYNC 将通信期限续到票据签发后 5 s，仍受空闲时钟限制。省略参数的待命租约上限 5 s。ARM 后只使用原有 150 ms 速度时限和独立空闲上限。每个连接仅保留最近 8 张票。请求凭据签发时刻不得早于租约、已用票据和 ARM 确认边界。速度有效期从签发算起，服务端和控制器均检查，绝不按接收时间重新起算。
 - 导航每约 75 ms 用最近的票发 TIME_SYNC，仅有效凭据可将租约续到该票签发后 300 ms。普通对时成功不等于续租成功。命令截止与规划器健康检查仍独立生效。
 - 请求只有一次副作用。重复 id 被拒绝，不能自动重发丢失应答的 ARM 或配置。用新 id 读取信息及最新遥测核对。合法租约下的错误 DRIVE 可导致撤销。速度只保留最新合格值。
 - Host 每连接每秒最多 100 帧，满员时拒绝连接。遥测遇写缓冲积压跳过，发送超时断开，ROS 独立导航推送最多 512 KiB。板端限额与失败策略见[设备接入](network.md)。TCP 不承诺确定性延迟。

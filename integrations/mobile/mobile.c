@@ -29,6 +29,7 @@ typedef struct {
 typedef struct {
     client_t* client;
     uint64_t number, session, expires, request, epoch, last_issue;
+    uint64_t idle_until, idle_span;
     uint32_t seq;
     bool navigation;
 } lease_t;
@@ -122,7 +123,7 @@ static bool powered(const fb_control_snapshot_t* s) {
 
 /** \brief           Refresh ownership from a completed worker sample. */
 static bool observe(uint64_t now, fb_control_snapshot_t* s, fb_readings_t* r) {
-    bool fresh = now && now >= s_now && now < UINT64_MAX - 5000000 &&
+    bool fresh = now && now >= s_now && now < UINT64_MAX - 600000000 &&
                  fb_snapshot(s, r) && (unsigned)s->state <= FB_FAULT;
     if (!fresh) {
         memset(s, 0, sizeof *s);
@@ -144,7 +145,8 @@ static bool observe(uint64_t now, fb_control_snapshot_t* s, fb_readings_t* r) {
     if (!l->client)
         return fresh;
     bool lost = !fresh || !can_drive(s) || !powered(s) ||
-                s->state == FB_FAULT || now >= l->expires;
+                s->state == FB_FAULT || now >= l->expires ||
+                (l->idle_span && now >= l->idle_until);
     if (l->navigation) {
         lost |= !s_options->navigating() || s->session != l->session;
     } else if (l->request) {
@@ -233,7 +235,11 @@ static const char* configure(const fb_command_t* cmd,
 }
 
 /** \brief           A lease is exclusive and does not grant motion. */
-static const char* claim(client_t* p, const fb_control_snapshot_t* s) {
+static const char* claim(client_t* p, const fb_control_snapshot_t* s,
+                         unsigned idle_s) {
+    if (idle_s && !manual(s))
+        return "UNAVAILABLE";
+    uint64_t span = (uint64_t)idle_s * 1000000;
     if (s_lease.client || !idle(s) || s_pending)
         return "BUSY";
     uint64_t lease = number();
@@ -243,6 +249,8 @@ static const char* claim(client_t* p, const fb_control_snapshot_t* s) {
     s_lease = (lease_t){.client = p,
                         .number = lease,
                         .session = session,
+                        .idle_span = span,
+                        .idle_until = s_now + span,
                         .expires = s_now + 5000000,
                         .last_issue = s_now};
     return NULL;
@@ -253,7 +261,7 @@ static const char* apply(client_t* p, const fb_command_t* cmd,
                          const fb_control_snapshot_t* s) {
     lease_t* l = &s_lease;
     if (cmd->op == FB_CLAIM)
-        return claim(p, s);
+        return claim(p, s, cmd->idle_s);
     if (p != l->client || cmd->lease != l->number)
         return "LEASE";
     if (cmd->op == FB_RELEASE || cmd->op == FB_CANCEL)
@@ -303,9 +311,11 @@ static const char* apply(client_t* p, const fb_command_t* cmd,
         if (cmd->seq <= l->seq)
             return "SEQUENCE";
         const fb_limits_t* limits = &s_board_profile.limits;
+        double linear = manual(s) ? FB_MANUAL_MPS : limits->linear_mps;
+        double yaw = manual(s) ? FB_MANUAL_YAW : limits->yaw_radps;
         if ((!s_options->mecanum && r.velocity.y != 0) ||
-            hypot(r.velocity.x, r.velocity.y) > limits->linear_mps + 1e-12 ||
-            fabs(r.velocity.yaw) > limits->yaw_radps)
+            hypot(r.velocity.x, r.velocity.y) > linear + 1e-12 ||
+            fabs(r.velocity.yaw) > yaw)
             return "LIMIT";
         r.seq = l->seq = cmd->seq;
         r.token = l->epoch;
@@ -316,6 +326,10 @@ static const char* apply(client_t* p, const fb_command_t* cmd,
         withdraw();
         return "BUSY";
     }
+    /* Zero heartbeats never reset the independent operator idle timer. */
+    if (l->idle_span &&
+        (msg.has_enable || r.velocity.x || r.velocity.y || r.velocity.yaw))
+        l->idle_until = s_now + l->idle_span;
     l->expires = r.deadline;
     return NULL;
 }
@@ -339,6 +353,11 @@ static const char* handle(client_t* p, const fb_command_t* cmd,
         case FB_HELLO:
             return NULL;
         case FB_SYNC:
+            if (s_lease.idle_span && !s_lease.request && s_lease.client == p) {
+                fb_request_t heartbeat = {0};
+                if (window(p, cmd, &heartbeat))
+                    s_lease.expires = s_lease.last_issue + 5000000;
+            }
             if (s_lease.navigation && s_lease.client == p) {
                 fb_request_t heartbeat = {0};
                 if (window(p, cmd, &heartbeat))
@@ -419,13 +438,15 @@ static void info(writer_t* w, client_t* peer, const fb_control_snapshot_t* s) {
         "\"firmware\":\"4.0.0\",\"auth_required\":%s,\"authenticated\":%s,"
         "\"motion\":%s,\"commissioned\":%s,\"manual\":%s,\"mecanum\":%s,"
         "\"navigation\":%s,\"configurable\":%s,\"config_version\":%u,"
-        "\"simulated\":%s,\"linear\":%.6g,\"yaw\":%.6g",
+        "\"simulated\":%s,\"linear\":%.6g,\"yaw\":%.7g",
         o->name, o->mode, o->network, bit(!o->local || o->key),
         bit(peer->trusted), bit(can_drive(s)), bit(s->commissioned),
         bit(manual(s)), bit(o->mecanum), bit(o->navigation),
         bit(o->configure != NULL), (unsigned)s_version, bit(o->simulated),
-        s_board_profile.limits.linear_mps, s_board_profile.limits.yaw_radps);
+        manual(s) ? FB_MANUAL_MPS : s_board_profile.limits.linear_mps,
+        manual(s) ? FB_MANUAL_YAW : s_board_profile.limits.yaw_radps);
     if (manual(s)) {
+        add(w, ",\"idle_s\":120");
         const fb_pid_t p = FB_MANUAL_PID;
         add(w, ",\"pid_default\":[%u,%u,%u]", p.kp100, p.ki100, p.kd1000);
     }
@@ -595,6 +616,9 @@ size_t fb_mobile_poll(unsigned slot, uint64_t now, char* out) {
         add(&w, ",\"duty_limit_pct\":%.6g", 100 * s.duty_limit);
     if (fresh && manual(&s) && s.arm_epoch && fb_pid_valid(s.pid))
         add(&w, ",\"pid\":[%u,%u,%u]", s.pid.kp100, s.pid.ki100, s.pid.kd1000);
+    if (mine && s_lease.idle_span)
+        add(&w, ",\"idle_left_s\":%u",
+            (unsigned)((s_lease.idle_until - now + 999999) / 1000000));
     measurements(&w, &s, &r, fresh);
     if (fresh)
         stamp(&w, p);

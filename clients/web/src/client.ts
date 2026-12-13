@@ -1,4 +1,4 @@
-import {deviceStatus, dutyAvailable, dutyMatches, localManual, safeNumber, samePID, stamp, validPID} from './model.ts';
+import {deviceStatus, dutyAvailable, dutyMatches, idleChoice, localManual, safeNumber, samePID, stamp, validPID} from './model.ts';
 import type {Feedback, Info, Navigation, Vector} from './model.ts';
 
 const errors: Record<string, string> = {
@@ -18,6 +18,7 @@ type Reply = {
     ticket?: number; lease?: number;
 };
 const now = () => performance.now();
+const SEND_GAP_MS = 105;
 
 export class Robot {
     info: Info | null = null;
@@ -42,6 +43,7 @@ export class Robot {
     private sequence = 0;
     private epoch = 0;
     private armedAt = 0;
+    private restingSeq = 0;
     private armAccepted = false;
     private requestedDuty?: number;
     private requestedPID?: Vector;
@@ -79,6 +81,11 @@ export class Robot {
     get localPair() {
         return localManual(this.info) && location.protocol === 'http:'
             && location.host === '192.168.4.1';
+    }
+    get keepControl() { return this.localPair && idleChoice(this.info?.idle_s); }
+    get canShift() {
+        return this.keepControl && this.enabled && !this.held && !this.restingSeq
+            && this.frame?.disabled === true;
     }
     get canControl() {
         const f = this.frame;
@@ -214,7 +221,10 @@ export class Robot {
                     this.release();
                     this.warn('底盘未确认占空比上限，已请求撤销');
                 } else if (!this.canControl || (this.epoch && !this.enabled)) this.release();
-                else if (this.armAccepted && !this.epoch && m.state === 'ARMED'
+                else if (this.restingSeq && safeNumber(m.last_seq) && m.last_seq >= this.restingSeq) {
+                    if (m.disabled === true && m.write_mask === 0) this.restingSeq = 0;
+                    else this.release();
+                } else if (this.armAccepted && !this.epoch && m.state === 'ARMED'
                     && safeNumber(m.arm_epoch)) {
                     this.epoch = m.arm_epoch;
                     this.sequence = 0;
@@ -238,6 +248,7 @@ export class Robot {
         }
         if (m.type === 'DEVICE_INFO' && ['HELLO', 'DEVICE_INFO'].includes(request.op)) {
             if (!Number.isFinite(m.linear) || !Number.isFinite(m.yaw)
+                || (m.idle_s !== undefined && (!idleChoice(m.idle_s) || !localManual(m)))
                 || (m.pid_default !== undefined && (!validPID(m.pid_default) || !localManual(m)))
                 || (m.max_duty_pct !== undefined && !dutyAvailable(m.max_duty_pct))) throw Error();
             this.session = m.session;
@@ -269,10 +280,11 @@ export class Robot {
         this.update();
     }
 
-    claim() {
+    claim(idle = this.info?.idle_s) {
         if (!this.canClaim) return;
         this.message = '';
-        this.send('CLAIM_CONTROL');
+        if (this.keepControl && !idleChoice(idle)) return;
+        this.send('CLAIM_CONTROL', this.keepControl ? {idle_s:idle} : {});
         this.update();
     }
     arm(duty?: number, pid?: Vector) {
@@ -314,14 +326,14 @@ export class Robot {
     }
     private clearLease() {
         this.clearInputs();
-        this.epoch = this.lease = 0;
+        this.restingSeq = this.epoch = this.lease = 0;
         this.requestedDuty = undefined;
         this.requestedPID = undefined;
         this.armAccepted = this.navigating = this.leaving = false;
     }
     release(stop = false) {
         this.clearInputs();
-        this.epoch = 0;
+        this.restingSeq = this.epoch = 0;
         if (this.waiting('CLAIM_CONTROL') && !stop) {
             this.close('已中止控制申请');
             return;
@@ -333,6 +345,17 @@ export class Robot {
             this.leaving = true;
             this.send(this.navigating || this.waiting('NAV_GOAL') ? 'NAV_CANCEL' : 'RELEASE',
                       {lease:this.lease});
+        }
+        this.update();
+    }
+    rest() {
+        if (!this.keepControl || !this.enabled || now() - this.lastDrive >= SEND_GAP_MS)
+            return this.release();
+        this.clearInputs();
+        // Resuming requires a board sample that applied this zero or a newer one.
+        if (!this.restingSeq) {
+            this.restingSeq = this.sequence + 1;
+            this.drive(true);
         }
         this.update();
     }
@@ -349,17 +372,18 @@ export class Robot {
         this.warn('时间凭据已过期，请重新申请控制权');
         return false;
     }
-    private drive() {
+    private drive(neutral = false) {
         if (!this.enabled || !this.usableTicket()) return;
         // Let the previous ACK arrive, without queuing another speed behind it.
         // tick() independently withdraws at a 105 ms inter-send gap.
-        if (this.waiting('DRIVE')) return;
+        // A release zero may overtake the ACK, never the preceding wire frame.
+        if (!neutral && this.waiting('DRIVE')) return;
         if (this.socket?.bufferedAmount || this.sequence >= 0xffffffff) {
             this.release();
             this.warn('发送队列未清空，已请求撤销');
             return;
         }
-        const [vx,vy,wz] = this.intent;
+        const [vx,vy,wz] = this.restingSeq ? [0,0,0] : this.intent;
         this.sentMotion = !!(vx || vy || wz);
         this.send('DRIVE', {lease:this.lease, ticket:this.ticket, arm_epoch:this.epoch,
                             seq:++this.sequence, vx, vy, wz});
@@ -383,10 +407,10 @@ export class Robot {
         this.age = age;
         if (document.hidden) return;
         if (this.enabled) {
-            if ((!this.held && t - this.armedAt >= 5000) || t - this.lastDrive >= 105)
+            if ((!this.keepControl && !this.held && t - this.armedAt >= 5000) || t - this.lastDrive >= SEND_GAP_MS)
                 this.release();
             else if (t - this.lastDrive >= 48 ||
-                (this.localPair && !this.sentMotion && this.held &&
+                (this.localPair && !this.restingSeq && !this.sentMotion && this.held &&
                  this.intent.some(v => v !== 0) && !this.socket.bufferedAmount)) {
                 // Send the first nonzero vector as soon as the previous ACK allows.
                 this.drive();

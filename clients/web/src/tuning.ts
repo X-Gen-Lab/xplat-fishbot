@@ -127,6 +127,8 @@ export class Tuning {
         if (!f || !this.bot.enabled || !f.fresh || f.state !== 'RUN' || !f.mine
             || !validPID(f.pid) || !samePID(this.choice, f.pid) || !f.duty_limit_pct
             || !four(f.wheel) || !four(f.target) || !four(f.duty) || !Number.isSafeInteger(f.sample_us)) return;
+        // Do not evict the measured run during a long neutral hold.
+        if (f.disabled && !f.target.some(Boolean) && !f.wheel.some(Boolean)) return;
         let run = this.runs[this.active];
         if (!run || run.epoch !== f.arm_epoch) {
             if (!f.target.some(v => v !== 0)) return;

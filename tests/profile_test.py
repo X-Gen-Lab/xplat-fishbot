@@ -15,6 +15,7 @@ cases = [
     ("mode", "fixture"), ("mode", "chassis"), ("mode", "sil"),
     ("schema", 2), ("period_us", 10001), ("commissioned", True),
     ("control.max_duty", 1.01), ("control.ki", False), ("control.kp", 0),
+    ("manual_response.wheel_mps", .18), ("manual_response.wheel_mps", .45),
     ("manual_response.kp", .49), ("manual_response.ki", 16.01),
     ("manual_response.kd", .031), ("manual_response.kd", .0011),
     ("manual_response.offset", -1), ("manual_response.blend_mps", 0),

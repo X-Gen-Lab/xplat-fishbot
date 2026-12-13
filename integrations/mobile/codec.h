@@ -25,7 +25,7 @@ typedef enum {
 typedef struct {
     fb_operation_t op;
     uint32_t id, seq, version;
-    unsigned duty_pct;
+    unsigned duty_pct, idle_s;
     fb_pid_t pid;
     uint64_t session, lease, epoch, ticket;
     fb_planar_t velocity;

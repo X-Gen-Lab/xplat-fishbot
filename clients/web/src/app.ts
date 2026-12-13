@@ -1,7 +1,7 @@
 import {Tuning} from './tuning.ts';
 import {Robot} from './client.ts';
 import {Chart, disable, el, monitor, num, reasons, record, rows, text, wheels} from './display.ts';
-import {deviceStatus, dutyAvailable, velocity} from './model.ts';
+import {deviceStatus, dutyAvailable, idleChoice, velocity} from './model.ts';
 import type {Point, Vector} from './model.ts';
 
 const chart = new Chart();
@@ -14,6 +14,7 @@ const field = (name:string) => el<HTMLInputElement>(name);
 const theme = matchMedia('(prefers-color-scheme: dark)');
 let page = 'drive';
 let ratio = .3;
+let idleSeconds = 120;
 let duty: number | undefined;
 let profile = '';
 let temporary = false;
@@ -23,6 +24,7 @@ function preferences() {
     if (key === profile) return;
     profile = key;
     ratio = .3;
+    idleSeconds = info?.idle_s ?? 120;
     duty = info?.max_duty_pct;
     temporary = false;
     if (!info) return;
@@ -34,24 +36,29 @@ function preferences() {
             duty = saved.duty;
         }
         ratio = saved.speed / 100;
+        if (idleChoice(saved.idleSeconds)) idleSeconds = saved.idleSeconds;
     } catch { temporary = true; }
 }
 function locked() {
     return !bot.info || !!bot.lease || bot.waiting('CLAIM_CONTROL') || bot.waiting('ARM');
 }
-function tune(speed: number, cap: number | undefined) {
-    if (locked() || !dutyAvailable(speed)) return;
+function tune(speed: number, cap: number | undefined, idle = idleSeconds) {
+    if (locked() && !(bot.canShift && cap === duty && idle === idleSeconds)) return;
+    if (!dutyAvailable(speed) || !idleChoice(idle)) return;
     const max = bot.info?.max_duty_pct;
     if (max === undefined ? cap !== undefined : !dutyAvailable(cap) || cap > max) return;
     ratio = speed / 100;
     duty = cap;
-    try { localStorage.setItem(profile, JSON.stringify({speed, duty})); temporary = false; }
+    idleSeconds = idle;
+    try { localStorage.setItem(profile, JSON.stringify({speed, duty, idleSeconds})); temporary = false; }
     catch { temporary = true; }
     render();
 }
 field('speed-scale').oninput = () => tune(field('speed-scale').valueAsNumber, duty);
 field('duty-scale').oninput = () => tune(Math.round(ratio * 100), field('duty-scale').valueAsNumber);
-el('reset-drive').onclick = () => tune(30, bot.info?.max_duty_pct);
+el('reset-drive').onclick = () => tune(30, bot.info?.max_duty_pct, bot.info?.idle_s ?? 120);
+field('idle-limit').onchange = () => tune(Math.round(ratio * 100), duty, Number(field('idle-limit').value));
+el('maximum').onclick = () => tune(100, bot.info?.max_duty_pct);
 let omniChoice: boolean | undefined;
 const useOmni = () => !!bot.info?.mecanum && (omniChoice ?? true);
 let stick: Point = [0,0], turn: number | null = null;
@@ -78,11 +85,13 @@ for (const key of ['stick', 'turn']) {
             turn = Math.min(1, Math.max(-1,x));
             el('turn-knob').style.transform = 'translateX('+turn*(rect.width/2-24)+'px)';
         }
-        bot.move(velocity(stick,turn,useOmni(),ratio,bot.info.linear,bot.info.yaw));
+        bot.move(velocity(stick,turn,useOmni(),ratio,bot.info.linear,bot.info.yaw,bot.keepControl));
         showVelocity('intent', bot.intent);
     };
     const end = (event:PointerEvent) => {
-        if (pointers.get(key) === event.pointerId) bot.release();
+        if (pointers.get(key) !== event.pointerId) return;
+        if (event.type === 'pointerup') bot.rest();
+        else bot.release();
     };
     pad.onpointerdown = e => {
         if (page !== 'drive' || !bot.enabled || e.button !== 0 || pointers.has(key)) return;
@@ -126,7 +135,7 @@ el('claim').onclick = () => {
     if (!bot.connected || !bot.authorized) openPage('device');
     else if (bot.canArm) bot.arm(duty, tuning.choice);
     else if (bot.lease) bot.release();
-    else bot.claim();
+    else bot.claim(idleSeconds);
 };
 for (const id of ['stop-button','nav-stop']) {
     // Stop on contact even if another pointer is still holding a joystick.
@@ -237,12 +246,15 @@ function render() {
             : reasons[fault.reason] || fault.reason;
         text('fault','锁存故障 · ' + detail + ' · ' + (f?.disabled ? '软件关断已确认' : '关断未确认'));
     }
+    const maxSpeed = d ? (d.linear * 100).toFixed(1) + ' cm/s' : '—';
+    const chosen = d ? (d.linear * ratio * 100).toFixed(1) + ' cm/s' : '—';
+    const countdown = f?.mine && f.idle_left_s ? ' · 剩 ' + f.idle_left_s + ' 秒' : '';
     disable('stop-button',!authorized || !stop);
     disable('nav-stop',!authorized || !stop);
 
     if (page === 'drive') {
         for (const b of speedButtons) {
-            b.disabled = locked();
+            b.disabled = locked() && !bot.canShift;
             b.setAttribute('aria-pressed',String(ratio === Number(b.dataset.ratio)));
         }
         for (const b of modelButtons) {
@@ -275,9 +287,13 @@ function render() {
             powerMissing ? voltage+' · 请检查底盘电池与独立开关' :
             waitingWheels ? waitingWheels+' 无同向反馈，请松手检查' :
             needsAuth && bot.localPair ? '点击前往认证，输入车板屏幕上的 8 位配对码' :
+            bot.keepControl && enabled ? (f.disabled ? '可推杆' + countdown : '松手停车，保留控制权') +
+                ' · 满杆 ' + chosen + (duty !== 100 ? ' · 上限 ' + duty + '%' : '') :
+            bot.keepControl && bot.canArm ? '请申请运动许可' + countdown :
             enabled ? '松手即撤销许可 · 软件停止不能替代急停' :
             f.mine ? '等待底盘确认后再推摇杆' :
             f.owner !== 'NONE' ? '控制权已占用' : !f.stationary ? '等待静止与关断确认' :
+            bot.keepControl ? '满杆 ' + chosen + ' · 先申请控制权，再申请运动许可' :
             '速度 ' + Math.round(ratio * 100) + '% · 先申请控制权，再申请运动许可');
     } else if (page === 'device') {
         text('connect',connected ? '断开连接' : '重新连接');
@@ -317,6 +333,12 @@ function render() {
         text('speed-pct',speed + '%');
         text('speed-hint',d ? '满推目标 ' + (d.linear * ratio * 100).toFixed(1) + ' cm/s · 转向 '
             + (d.yaw * ratio).toFixed(2) + ' rad/s' : '等待设备报告速度范围');
+        el('local-settings').hidden = !bot.keepControl;
+        field('idle-limit').value = String(idleSeconds);
+        text('maximum','设为最高 ' + maxSpeed + ' · 占空比 ' + d?.max_duty_pct + '%');
+        text('lease-help',bot.keepControl ?
+            '松手停车并保留控制权。重新推杆即可起步。空闲到期、切页、失焦或失联后须重新申请。' :
+            '松手、切页、失焦或失联后须重新申请控制权。');
         el('duty-control').hidden = duty === undefined;
         if (duty !== undefined && d) {
             field('duty-scale').max = String(d.max_duty_pct);
@@ -324,7 +346,7 @@ function render() {
             text('duty-pct',duty + '%');
             text('duty-hint','可调 1–' + d.max_duty_pct + '% · 控制器根据轮速自动调节输出');
         }
-        for (const id of ['speed-scale','duty-scale','reset-drive']) disable(id,locked());
+        for (const id of ['speed-scale','duty-scale','reset-drive','idle-limit','maximum']) disable(id,locked());
         text('drive-prefs',!d ? '请先连接设备。' : locked() ? '请先释放控制权。' :
             (temporary ? '仅本次有效。' : '偏好保存在本机浏览器。') +
             (observe ? '设备只读，调整不会驱动电机。' : '下次手动驾驶时生效，调整不会启动车轮。'));

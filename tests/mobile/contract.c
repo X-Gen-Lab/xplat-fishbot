@@ -166,7 +166,7 @@ static bool accept_code(const char* code) {
 }
 
 /** \brief           Follow the AP path through the real mailbox. */
-static void manual_ap(void) {
+static void manual_ap(bool expire) {
     static const fb_mobile_options_t s_ap = {.mode = "mobile",
                                              .name = "test",
                                              .network = "SoftAP",
@@ -197,21 +197,33 @@ static void manual_ap(void) {
     assert(strstr(s_reply, "\"pid_default\":[") &&
            strstr(s_reply, "\"motion\":true") &&
            strstr(s_reply, "\"commissioned\":false"));
-    send(7, peer, "CLAIM_CONTROL", "", "ACK");
+    assert(strstr(s_reply, "\"idle_s\":120") &&
+           strstr(s_reply, "\"linear\":0.311,") &&
+           strstr(s_reply, "\"yaw\":1.582697"));
+    send(7, peer, "CLAIM_CONTROL", ",\"idle_s\":31", "VALUE");
+    send(7, peer, "CLAIM_CONTROL", ",\"idle_s\":120.5", "VALUE");
+    send(7, peer, "CLAIM_CONTROL", ",\"idle_s\":30", "ACK");
     uint64_t lease = field("\"lease\":");
     fb_mailbox_t m;
     fb_mailbox_take(&m);
     assert(m.mobile && m.session == lease && m.revoke && !m.has_drive);
     s_frame.session = lease;
     s_frame.idle_token = 13;
-    s_time += 120000;
-    send(8, peer, "TIME_SYNC", "", "ticket");
+    for (unsigned i = 0; i < 7; ++i) {
+        s_time += 1000000;
+        assert(fb_mobile_poll(0, s_time, s_reply) &&
+               field("\"idle_left_s\":") == 29 - i);
+        char beat[64];
+        snprintf(beat, sizeof beat, ",\"ticket\":%" PRIu64,
+                 field("\"ticket\":"));
+        send(8 + i, peer, "TIME_SYNC", beat, "ticket");
+    }
     char extra[224];
     snprintf(extra, sizeof extra,
              ",\"lease\":%" PRIu64 ",\"ticket\":%" PRIu64
              ",\"duty_pct\":100,\"kp100\":280,\"ki100\":700,\"kd1000\":9",
              lease, field("\"ticket\":"));
-    send(9, peer, "ARM", extra, "ACK");
+    send(15, peer, "ARM", extra, "ACK");
     fb_mailbox_take(&m);
     assert(m.mobile && m.has_enable && !m.has_drive && m.arm_duty_pct == 100);
     s_frame.request_id = m.enable.seq;
@@ -233,11 +245,35 @@ static void manual_ap(void) {
              ",\"lease\":%" PRIu64 ",\"ticket\":%" PRIu64
              ",\"arm_epoch\":19,\"seq\":1,\"vx\":0,\"vy\":0.05,\"wz\":0",
              lease, field("\"ticket\":"));
-    send(10, peer, "DRIVE", extra, "ACK");
+    send(16, peer, "DRIVE", extra, "ACK");
     fb_mailbox_take(&m);
     assert(m.has_drive && m.mobile && m.drive.velocity.y == .05);
-    s_frame.supply_ready = false;
-    send(11, peer, "DRIVE", extra, "POWER");
+    s_frame.state = FB_RUN;
+    s_frame.last_seq = 1;
+    for (unsigned i = 1; i <= (expire ? 359u : 310u); ++i) {
+        s_time += 100000;
+        assert(fb_mobile_poll(0, s_time, s_reply));
+        assert(field("\"idle_left_s\":") == (i <= 60 ? 30 : 36) - (i / 10));
+        snprintf(extra, sizeof extra,
+                 ",\"lease\":%" PRIu64 ",\"ticket\":%" PRIu64
+                 ",\"arm_epoch\":19,\"seq\":%u,\"vx\":%s,\"vy\":0,\"wz\":0",
+                 lease, field("\"ticket\":"), i + 1, i == 60 ? "0.311" : "0");
+        send(16 + i, peer, "DRIVE", extra, "ACK");
+        fb_mailbox_take(&m);
+        assert(m.has_drive && m.mobile && m.drive.deadline == s_time + 150000 &&
+               m.drive.velocity.x == (i == 60 ? .311 : 0));
+        s_frame.last_seq = i + 1;
+    }
+    if (expire) {
+        s_time += 100000;
+        assert(fb_mobile_poll(0, s_time, s_reply) &&
+               strstr(s_reply, "\"mine\":false") &&
+               !strstr(s_reply, "idle_left_s"));
+        puts("PASS manual idle expires at 30s, zero heartbeats do not renew");
+    } else {
+        s_frame.supply_ready = false;
+        send(327, peer, "DRIVE", extra, "POWER");
+    }
     assert(fb_mailbox_cancelled(NULL));
     fb_mobile_close(0);
     fb_mailbox_take(&m);
@@ -396,7 +432,8 @@ static void after_take(void) {
 int main(void) {
     codec();
     service();
-    manual_ap();
+    manual_ap(false);
+    manual_ap(true);
     race();
     after_take();
     puts("PASS live revoke after mailbox take, no actuator commit");

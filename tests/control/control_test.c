@@ -729,6 +729,32 @@ static void manual_start(fb_rig_t* r, unsigned limit) {
     assert(!r->writes && r->c.state == FB_ARMED);
 }
 
+/** \brief           Neutral retains authority but never extends a stale drive.
+ */
+static void manual_neutral(void) {
+    fb_rig_t r;
+    manual_start(&r, 100);
+    uint64_t epoch = r.c.arm_epoch;
+    send(&r, .2);
+    step(&r);
+    assert(r.writes == 4 && r.c.target[0] > 0);
+    for (unsigned n = 0; n < 610; ++n) {
+        send(&r, 0);
+        step(&r);
+        assert(r.c.state == FB_RUN && r.c.arm_epoch == epoch && r.c.disabled &&
+               !r.writes && !r.c.write_mask && !r.c.target[0] && !r.c.duty[0]);
+    }
+    send(&r, .2);
+    step(&r);
+    assert(r.writes == 4 && r.c.target[0] > 0 && r.c.arm_epoch == epoch);
+    send(&r, 0);
+    step(&r);
+    wait_steps(&r, FB_MAX_TTL_US / FB_PERIOD_US);
+    assert(r.c.disabled && !r.c.arm_epoch && r.c.reason == FB_EXPIRED);
+    puts("PASS manual neutral, same epoch restart, deadline after heartbeat "
+         "loss");
+}
+
 /** \brief           Quantized PWM, continuous elapsed time and wheel locality.
  */
 static void manual_stall(void) {
@@ -951,6 +977,7 @@ static void damping(void) {
 /** \brief           Exercise command age, output gates and feedback limits. */
 int main(void) {
     local_manual();
+    manual_neutral();
     manual_stall();
     pid_test();
     damping();

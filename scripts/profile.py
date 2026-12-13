@@ -59,8 +59,11 @@ def render(doc, pins):
         require(value / scale == manual[key], "manual PID precision")
         pid.append(value)
     wheel = control["wheel_mps"]
+    top = manual["wheel_mps"]
+    require(wheel < top < control["max_feedback_mps"], "invalid manual wheel limit")
+    turn = math.floor(2 * top / (cal["track_m"] + cal["wheelbase_m"]) * 1e6) / 1e6
     require(manual["blend_mps"] <= wheel and
-            manual["offset"] + manual["quadratic"] * wheel * wheel <= control["max_duty"],
+            manual["offset"] + manual["quadratic"] * top * top <= control["max_duty"],
             "manual feedforward exceeds wheel envelope")
     require(manual["accel_mps2"] * 200 <= manual["jerk_mps3"] * 32,
             "manual jerk bound requires too much history")
@@ -90,6 +93,8 @@ static_assert(FB_PERIOD_US == {doc['period_us']}, "control period");
 typedef char fb_period_check_t[FB_PERIOD_US == {doc['period_us']} ? 1 : -1];
 #endif
 
+#define FB_MANUAL_MPS   ({top})
+#define FB_MANUAL_YAW   ({turn})
 #define FB_MANUAL_ACCEL ({manual['accel_mps2']})
 #define FB_MANUAL_JERK  ({manual['jerk_mps3']})
 #define FB_MANUAL_PID                                                          \\

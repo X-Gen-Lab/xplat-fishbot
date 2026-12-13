@@ -27,6 +27,7 @@
     "max_feedback_mps": 1.5
   },
   "manual_response": {
+    "wheel_mps": 0.311,
     "accel_mps2": 2.5,
     "jerk_mps3": 170,
     "kp": 3.6,

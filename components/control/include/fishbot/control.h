@@ -67,7 +67,8 @@ typedef struct {
     bool local_manual; /* Boot authority for the local mobile producer only. */
     /* Optional local speed feedforward. All zero disables it. */
     double ff_offset, ff_blend_mps, ff_quadratic;
-    double deadband; /* zero unless supported by actuator evidence */
+    double ff_knee_mps; /* Optional start of the full-speed correction. */
+    double deadband;    /* zero unless supported by actuator evidence */
     double min_gain_mps, min_tau_s,
         max_tau_s; /* optional drive response envelope */
 } fb_calibration_t;

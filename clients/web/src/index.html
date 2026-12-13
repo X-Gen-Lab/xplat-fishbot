@@ -195,6 +195,16 @@
 <p id="duty-hint"></p>
 </div>
 </div>
+<div id="local-settings" hidden>
+<button id="maximum" disabled>设为最高速度</button>
+<p>实测上限来自四轮悬空直行。电量、载重和转向都会影响实际速度。满推至摇杆半径的 90% 即可达到设定目标。</p>
+<label for="idle-limit">空闲时保留控制权</label>
+<select id="idle-limit" disabled>
+<option value="30">30 秒</option><option value="120" selected>2 分钟（默认）</option>
+<option value="300">5 分钟</option><option value="600">10 分钟</option>
+</select>
+<p>持续推杆会重置倒计时。松手后从最后一条非零指令开始计时，空闲到期自动释放。</p>
+</div>
 <p id="drive-prefs" role="status"></p>
 <button id="pid-link" hidden><svg><use href="#scope"/></svg>速度环调试</button>
 </div>
@@ -210,7 +220,7 @@
 <label>主题<select id="appearance"><option value="auto">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label></div>
 <div class="panel"><h2>通信诊断</h2><dl id="diagnostics"></dl></div>
 <div class="panel"><h2>操作边界</h2>
-<p>连接不代表获得控制权。只有底盘确认运动许可后，摇杆才会生效。松手、切页或失焦都会撤销当前请求。失联后须重新申请。</p>
+<p id="lease-help">只有底盘确认运动许可后，摇杆才会生效。</p>
 <p>软件停止依赖通信和控制器响应，不能替代物理急停。关断确认仅表示驱动软件返回成功。锁存故障不能从此页面解除。</p>
 <p>本车现场手动模式使用名义参数估算速度。测量缺失或过期时显示「—」。</p></div>
 </div>

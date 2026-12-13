@@ -17,6 +17,7 @@ export interface Info {
     config_version: number;
     linear: number;
     yaw: number;
+    idle_s?: number;
     max_duty_pct?: number;
     pid_default?: Vector;
 }
@@ -44,6 +45,10 @@ export function dutyAvailable(value: unknown): value is number {
 
 export function dutyMatches(requested: number | undefined, actual: number | undefined) {
     return requested === undefined || (dutyAvailable(requested) && actual === requested);
+}
+
+export function idleChoice(value: unknown): value is number {
+    return value === 30 || value === 120 || value === 300 || value === 600;
 }
 
 export function localManual(d: Info | null) {
@@ -79,6 +84,7 @@ export interface Feedback {
     ready: boolean;
     arm_epoch: number;
     last_seq: number;
+    idle_left_s?: number;
     sample_us: number;
     cycle: number;
     worst_us: number;
@@ -129,17 +135,19 @@ export interface Navigation {
 }
 
 // The pointer is expressed in normalized screen coordinates, right and down positive.
-export function response(x: number, y: number): Point {
+export function response(x: number, y: number, full = 1): Point {
     const r = Math.hypot(x, y);
     if (!Number.isFinite(r) || r <= 0.10) return [0, 0];
-    const gain = ((Math.min(r, 1) - 0.10) / 0.90) ** 1.6;
+    const gain = ((Math.min(r, full) - 0.10) / (full - 0.10)) ** 1.6;
     return [x / r * gain, y / r * gain];
 }
 
 export function velocity(stick: Point, turn: number | null, mecanum: boolean,
-                         ratio: number, linear: number, yaw: number): Vector {
-    const [x, y] = response(...stick);
-    const rotation = turn === null ? (mecanum ? 0 : x) : response(turn, 0)[0];
+                         ratio: number, linear: number, yaw: number, local = false): Vector {
+    // Leave room for a fingertip near the rim without changing the dead zone.
+    const full = local ? .90 : 1;
+    const [x, y] = response(...stick, full);
+    const rotation = turn === null ? (mecanum ? 0 : x) : response(turn, 0, full)[0];
     // Truncate towards zero so decimal conversion never grows the radial limit.
     const fixed = (n: number) => Math.trunc(n * 1000000) / 1000000 || 0;
     return [fixed(-y * linear * ratio), mecanum ? fixed(-x * linear * ratio) : 0,

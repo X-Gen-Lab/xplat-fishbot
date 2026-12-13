@@ -327,6 +327,10 @@ canvas { display:block; margin:9px 0; width:100%; background:var(--soft); border
 #pid-runs>div { padding:10px 0; border-block-start:1px solid var(--line); font-size:13px; font-variant-numeric:tabular-nums; overflow-wrap:anywhere }
 #pid-runs small { display:block; margin-top:3px }
 #pid-link { width:100%; color:var(--accent) }
+#maximum { width:100%; background:var(--tint); color:var(--accent); border-color:transparent;
+    margin-top:14px; white-space:normal; padding-inline:8px; font-size:14px }
+#local-settings p { margin-top:7px; font-size:13px }
+#idle-limit { font-size:16px }
 @media (max-width:370px) {
     #debug .section-title button { padding-inline:8px }
     .pid-fields { gap:6px }

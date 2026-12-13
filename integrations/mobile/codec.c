@@ -33,6 +33,7 @@ enum {
     KP100,
     KI100,
     KD1000,
+    IDLE_S,
     X,
     Y,
     YAW,
@@ -65,6 +66,7 @@ static const char* const s_fields[FIELDS] = {"v",
                                              "kp100",
                                              "ki100",
                                              "kd1000",
+                                             "idle_s",
                                              "x",
                                              "y",
                                              "yaw"};
@@ -212,6 +214,13 @@ const char* fb_decode(const char* bytes, size_t size, fb_command_t* cmd) {
         ++op;
     if (op == FB_SYNC)
         mask &= ~BIT(TICKET);
+    if (op == FB_CLAIM && (mask & BIT(IDLE_S))) {
+        if (value[IDLE_S] != 30 && value[IDLE_S] != 120 &&
+            value[IDLE_S] != 300 && value[IDLE_S] != 600)
+            return "VALUE";
+        cmd->idle_s = (unsigned)value[IDLE_S];
+        mask &= ~BIT(IDLE_S);
+    }
     if (op == FB_ARM && (mask & BIT(DUTY_PCT))) {
         if (value[DUTY_PCT] < 1 || value[DUTY_PCT] > 100)
             return "RANGE";

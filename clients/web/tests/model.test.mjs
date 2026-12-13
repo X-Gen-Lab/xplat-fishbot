@@ -1,7 +1,40 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {encodePID, samePID, validPID, deviceStatus, dutyAvailable, dutyMatches, response, velocity, stamp, toPixel, toMap, validGrid} from '../src/model.ts';
+import {idleChoice, encodePID, samePID, validPID, deviceStatus, dutyAvailable, dutyMatches, response, velocity, stamp, toPixel, toMap, validGrid} from '../src/model.ts';
 import {Robot} from '../src/client.ts';
+
+test('late pointerup cannot reset the send watchdog, even before the next tick', t => {
+    t.mock.method(performance,'now',()=>4000);
+    for (const gap of [104,105,120]) {
+        const sent = [];
+        const bot = Object.assign(Object.create(Robot.prototype), {
+            pending:new Map(), held:true, sentMotion:true, intent:[.311,0,0],
+            sequence:10, lastDrive:4000-gap, epoch:11, lease:12, ticket:13, ticketAt:3999,
+            resetInputs(){}, update(){}, send(op,data){sent.push({op,...data});}
+        });
+        Object.defineProperties(bot,{enabled:{value:true},keepControl:{value:true}});
+        bot.rest();
+        assert.equal(sent.length,1);
+        if (gap === 104) {
+            assert.deepEqual(sent[0],{op:'DRIVE',lease:12,ticket:13,arm_epoch:11,seq:11,vx:0,vy:0,wz:0});
+            assert.equal(bot.restingSeq,11);
+        } else {
+            assert.equal(sent[0].op,'RELEASE');
+            assert.equal(bot.epoch,0);
+        }
+    }
+});
+
+test('local full throw and idle choices match the manual AP', () => {
+    for (const t of [30,120,300,600]) assert.equal(idleChoice(t),true);
+    for (const t of [5,0,30.5,601,'120',null]) assert.equal(idleChoice(t),false);
+    const max = (x,y) => velocity([x,y], null,true,1,.311,1.582697,true);
+    assert.deepEqual(max(0,-.9), [.311,0,0]);
+    assert.deepEqual(max(0,.1), [0,0,0]);
+    assert.deepEqual(max(1,0), [0,-.311,0]);
+    assert.ok(Math.hypot(...max(.7,.7)) <= .311);
+    assert.ok(velocity([0,-.9],null,true,1,.18,1)[0] < .18);
+});
 
 test('all three integer gains must be valid and representable without rounding', () => {
     assert.deepEqual(encodePID([3.6, 12, .01]), [360,1200,10]);

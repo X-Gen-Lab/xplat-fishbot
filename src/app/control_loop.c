@@ -205,6 +205,9 @@ static void control_loop(void* arg) {
         }
         if (local.local_manual) {
             local.channel_mask = 15;
+            local.ff_knee_mps = local.g.max_mps;
+            local.g.max_mps = local.limits.linear_mps = FB_MANUAL_MPS;
+            local.limits.yaw_radps = FB_MANUAL_YAW;
             local.manual_pid = (fb_pid_t)FB_MANUAL_PID;
             local.limits.accel_mps2 = local.limits.decel_mps2 = FB_MANUAL_ACCEL;
             local.limits.jerk_mps3 = FB_MANUAL_JERK;
