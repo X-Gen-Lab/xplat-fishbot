@@ -419,6 +419,22 @@ test('a backlog never delays STOP or relaxes the hard socket limit',t=>{
     });
 });
 
+test('diagnostics keep the last DRIVE RTT until disconnect, not across sessions',t=>{
+    manualSocket(t,({bot,at})=>{
+        bot.rtt=8;
+        at(20);bot.move([.14,0,0]);
+        at(57);bot.receive({v:1,type:'ACK',op:'DRIVE',id:1,ticket:6,session:1});
+        assert.equal(bot.linkRtt,37);
+        bot.release();
+        at(67);bot.receive({v:1,type:'ACK',op:'RELEASE',id:2,session:1});
+        assert.equal(bot.driveRtt,37);
+        assert.equal(bot.linkRtt,8);
+        bot.close();
+        assert.equal(bot.driveRtt,null);
+        assert.equal(bot.linkRtt,null);
+    });
+});
+
 test('legacy drive and exhausted sequence still withdraw without sending motion',t=>{
     for(const legacy of [true,false]) manualSocket(t,({bot,ws,sent,at})=>{
         if(legacy) {delete bot.info.drive_ttl_ms;ws.bufferedAmount=1;}

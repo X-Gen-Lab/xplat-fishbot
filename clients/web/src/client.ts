@@ -53,9 +53,10 @@ export class Robot {
     private sentMotion = false;
     private lastSent: Vector = [0,0,0];
     driveRtt: number | null = null;
-    private lastAck = 0;
+    private lastAck: number | null = null;
     get linkRtt() {
-        return this.driveWindow && now() - this.lastAck < 500 ? this.driveRtt ?? this.rtt : this.rtt;
+        return this.driveWindow && this.lastAck !== null && now() - this.lastAck < MANUAL_DRIVE_MS
+            ? this.driveRtt ?? this.rtt : this.rtt;
     }
     get centering() { return !!this.restingSeq; }
     private held = false;
@@ -181,7 +182,7 @@ export class Robot {
         if (!this.message.startsWith('已提交配置版本')) this.message = reason;
         this.pending.clear();
         this.linking = false;
-        this.rtt = this.info = this.feedback = null;
+        this.driveRtt = this.rtt = this.info = this.feedback = null;
         this.onFeedback(null);
         this.onNav(null);
         this.clearLease();
@@ -350,8 +351,8 @@ export class Robot {
     private clearLease() {
         this.clearInputs();
         this.restingSeq = this.epoch = this.lease = 0;
-        this.driveRtt = null;
-        this.lastAck = 0;
+        // Keep the last measurement for diagnostics, never as a new lease's live RTT.
+        this.lastAck = null;
         this.requestedDuty = undefined;
         this.requestedPID = undefined;
         this.armAccepted = this.navigating = this.leaving = false;

@@ -176,7 +176,7 @@
 <p id="pid-empty">等待驾驶数据<br><small>松开摇杆后，回到这里查看曲线</small></p></div>
 <div class="pid-key"><b>A 组</b><b>B 组</b><span>虚线目标 · 实线实测</span></div>
 <div id="pid-runs"></div>
-<p id="pid-guide">保留每组最近一次驾驶的最后 120 帧，约 10 Hz。图中时间从首个保留样本开始。刷新即清除。</p>
+<p id="pid-guide">每组保留最近一次驾驶的最后 120 个有效样本。已关断且四轮目标和实测轮速全为零时跳过。时间从首个保留样本算起，刷新或断开即清除。</p>
 </div>
 </div>
 </section>

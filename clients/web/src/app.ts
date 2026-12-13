@@ -260,7 +260,7 @@ el('export').onclick = () => {
     const diagnostics = {device:info && {name:info.name,firmware:info.firmware,mode:info.mode},
         feedback:feedback && {...feedback,session:undefined,lease:undefined,ticket:undefined,
                                fresh:bot.live, age_ms:Math.round(bot.age)},
-        rtt,rejected,events,at:new Date().toISOString()};
+        rtt,driveRtt:bot.driveRtt,rejected,events,at:new Date().toISOString()};
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([JSON.stringify(diagnostics,null,2)],{type:'application/json'}));
     a.download = 'fishbot-diagnostics.json';
