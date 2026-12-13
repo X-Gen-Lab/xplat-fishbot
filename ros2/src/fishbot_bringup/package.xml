@@ -18,7 +18,8 @@
   <exec_depend>nav_msgs</exec_depend>
   <exec_depend>nav2_bringup</exec_depend>
   <exec_depend>nav2_common</exec_depend>
-  <exec_depend>slam_toolbox</exec_depend>
+  <depend>slam_toolbox</depend>
+  <build_depend>boost</build_depend>
   <test_depend>nav2_msgs</test_depend>
   <test_depend>action_msgs</test_depend>
   <exec_depend>tf2_ros_py</exec_depend>

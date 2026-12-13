@@ -15,7 +15,7 @@ records = {mode: json_file(BUILD / mode / RECORD) for mode in MODES}
 current = source()
 validate(original, current, records)
 for case in ("missing", "edited", "mode", "commit", "repeated", "failed-log", "skipped", "exit", "id",
-             "sil-substitute", "ros-substitute", "sil-empty", "ros-empty", "child-error",
+             "sil-substitute", "ros-substitute", "sil-empty", "ros-empty", "child-error", "slam-exit",
              "echo", "backup", "host-args", "ros-args", "agent-args", "sil-root", "style-args", "driver"):
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp) / "receipt"
@@ -62,6 +62,11 @@ for case in ("missing", "edited", "mode", "commit", "repeated", "failed-log", "s
                 path = folder / "ros.log"
                 path.write_text("[ERROR] [bridge]: process has died [exit code 1]\n" + path.read_text())
                 data["steps"]["ros"]["sha256"] = digest(path)
+            elif case == "slam-exit":
+                path = folder / "ros.log"
+                path.write_text("".join(line for line in path.read_text().splitlines(keepends=True)
+                                        if not ("virtual_slam-" in line and "finished cleanly" in line)))
+                data["steps"]["ros"]["sha256"] = digest(path)
             elif case == "failed-log":
                 path = folder / "ros.log"
                 path.write_text("FAILED: ROS\n")
@@ -82,4 +87,4 @@ for case in ("missing", "edited", "mode", "commit", "repeated", "failed-log", "s
             print("PASS rejected", case, error)
         else:
             raise AssertionError(case)
-print("PASS original receipt, 22 contradictory imports rejected")
+print("PASS original receipt, 23 contradictory imports rejected")

@@ -171,6 +171,8 @@ def validate(evidence, current, records):
                 check_ros(evidence / name, text)
                 require("process has died" not in text and "Traceback (most recent call last)" not in text,
                         "failed ROS child")
+                require(re.search(r"virtual_slam-[0-9]+.*process has finished cleanly", text),
+                        "missing clean SLAM exit")
                 require("PASS DDS signed pivot" in text and "PASS Nav2 NavigateToPose" in text,
                         "missing DDS or navigation result")
             if key == "sil":

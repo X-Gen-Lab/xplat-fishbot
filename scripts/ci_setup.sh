@@ -30,7 +30,8 @@ if [[ $kind != local ]]; then
     if [[ $kind = ros ]]; then
         # Request Jammy's libunwind-dev explicitly so apt resolves the runner's
         # competing LLVM development provider before installing glog for SLAM.
-        packages+=(libunwind-dev ros-humble-robot-state-publisher ros-humble-tf2-ros-py
+        packages+=(libunwind-dev libboost-serialization-dev libboost-thread-dev
+                   ros-humble-robot-state-publisher ros-humble-tf2-ros-py
                    ros-humble-diagnostic-msgs ros-humble-nav2-bringup
                    ros-humble-slam-toolbox ros-humble-launch-ros)
     elif [[ $kind = agent ]]; then

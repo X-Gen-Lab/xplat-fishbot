@@ -77,8 +77,10 @@ def setup(ctx):
         actions.append(Node(package='fishbot_bringup', executable='simulator', output='screen',
                             parameters=[{'mecanum': value('mecanum') == 'true'}]))
         if stack != 'standalone':
-            actions.append(include('slam_toolbox', 'online_async_launch.py', use_sim_time='true',
-                                   slam_params_file=str(base / 'config/virtual_slam.yaml')))
+            actions.append(Node(package='fishbot_bringup', executable='virtual_slam',
+                                name='slam_toolbox', output='screen',
+                                parameters=[str(base / 'config/virtual_slam.yaml'),
+                                            {'use_sim_time': True}]))
         if nav:
             actions.append(virtual_navigation())
     elif mode != 'bridge':

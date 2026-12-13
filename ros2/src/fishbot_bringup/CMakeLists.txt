@@ -56,7 +56,48 @@ file(READ "${root}/config/product.json" config)
 string(JSON radius GET "${config}" simulation radius_m)
 target_compile_definitions(simulator PRIVATE FB_SIM_RADIUS_M=${radius})
 ament_target_dependencies(simulator rclcpp rosgraph_msgs sensor_msgs fishbot_interfaces)
-install(TARGETS simulator DESTINATION lib/${PROJECT_NAME})
+# Humble exports its message targets separately from the mapper libraries.
+find_package(slam_toolbox REQUIRED HINTS ENV AMENT_PREFIX_PATH)
+find_package(Boost REQUIRED COMPONENTS serialization thread)
+find_package(TBB QUIET)
+set(mapper_lib "${slam_toolbox_DIR}/../../../lib")
+find_library(
+    slam_async
+    async_slam_toolbox
+    PATHS "${mapper_lib}"
+    NO_DEFAULT_PATH
+    REQUIRED
+)
+find_library(
+    slam_common
+    toolbox_common
+    PATHS "${mapper_lib}"
+    NO_DEFAULT_PATH
+    REQUIRED
+)
+find_library(
+    slam_karto
+    kartoSlamToolbox
+    PATHS "${mapper_lib}"
+    NO_DEFAULT_PATH
+    REQUIRED
+)
+add_executable(virtual_slam virtual_slam.cpp)
+set_target_properties(virtual_slam PROPERTIES CXX_STANDARD 17)
+target_compile_options(virtual_slam PRIVATE -Wall -Wextra -Werror)
+ament_target_dependencies(virtual_slam rclcpp slam_toolbox)
+target_link_libraries(
+    virtual_slam
+    ${slam_async}
+    ${slam_common}
+    ${slam_karto}
+    Boost::serialization
+    Boost::thread
+)
+if(TARGET TBB::tbb)
+    target_link_libraries(virtual_slam TBB::tbb)
+endif()
+install(TARGETS simulator virtual_slam DESTINATION lib/${PROJECT_NAME})
 install(FILES lifecycle.py DESTINATION lib/${PROJECT_NAME})
 install(PROGRAMS bridge.py DESTINATION lib/${PROJECT_NAME} RENAME bridge)
 install(
