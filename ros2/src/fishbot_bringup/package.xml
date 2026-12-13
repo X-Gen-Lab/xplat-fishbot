@@ -21,6 +21,7 @@
   <depend>slam_toolbox</depend>
   <build_depend>boost</build_depend>
   <test_depend>nav2_msgs</test_depend>
+  <test_depend>lifecycle_msgs</test_depend>
   <test_depend>action_msgs</test_depend>
   <exec_depend>tf2_ros_py</exec_depend>
   <exec_depend>tf2_msgs</exec_depend>

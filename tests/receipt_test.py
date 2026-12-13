@@ -20,7 +20,7 @@ cases = ("missing", "edited", "mode", "commit", "repeated", "failed-log", "skipp
          "sim-exit", "sim-pid", "echo", "backup", "host-args", "ros-args", "agent-args", "sil-root",
          "style-args", "driver", "peer-count", "client-hold", "client-stop", "client-sync",
          "client-sync2", "client-disconnect", "guest-armed", "guest-overrun", "guest-last", "reindexed", "no-reference",
-         "pose", "settling", "slip", "navigation", "startup")
+         "pose", "settling", "slip", "navigation", "startup", "nav-finalized")
 for case in cases:
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp) / "receipt"
@@ -47,11 +47,13 @@ for case in cases:
             log.write_text(log.read_text().replace(data["evidence"][path.name], digest(path)))
             data["steps"]["sil"]["outputs"][path.name] = data["evidence"][path.name] = digest(path)
             data["steps"]["sil"]["sha256"] = data["evidence"][log.name] = digest(log)
-        elif case in {"navigation", "startup"}:
+        elif case in {"navigation", "startup", "nav-finalized"}:
             path = folder / "ros.log"
             if case == "navigation":
                 path.write_text(re.sub(r"goal 0\.55 m, odom [\d.-]+ m,", "goal 0.55 m, odom 0.038 m,",
                                        path.read_text()))
+            elif case == "nav-finalized":
+                path.write_text(path.read_text().replace("PASS Nav2 finalized ", "incomplete shutdown "))
             else:
                 path.write_text(path.read_text().replace("PASS navigation starts", "missing startup"))
             data["steps"]["ros"]["sha256"] = data["evidence"][path.name] = digest(path)

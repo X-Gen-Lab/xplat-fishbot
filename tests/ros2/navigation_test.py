@@ -3,6 +3,7 @@ import os
 import math
 import signal
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -12,6 +13,9 @@ from ament_index_python.packages import get_package_share_directory
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus
 from fishbot_interfaces.msg import DriveCommand, Feedback, Permit
 from geometry_msgs.msg import Twist
+from lifecycle_msgs.msg import State
+from lifecycle_msgs.srv import GetState
+from nav2_msgs.srv import ManageLifecycleNodes
 from nav2_msgs.action import NavigateToPose
 from nav_msgs.msg import OccupancyGrid, Odometry
 from rclpy.action import ActionClient
@@ -20,6 +24,9 @@ from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profi
 from sensor_msgs.msg import JointState, LaserScan
 from std_srvs.srv import SetBool, Trigger
 from tf2_msgs.msg import TFMessage
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
+from ros_processes import NAV_NODES
 
 assert os.environ['ROS_LOCALHOST_ONLY'] == '1' and 1 <= int(os.environ['ROS_DOMAIN_ID']) <= 101
 launch = ['ros2', 'launch', 'fishbot_bringup', 'robot.launch.py']
@@ -115,6 +122,27 @@ def wait_for_navigation():
     pump(ready, 25.)
 
 
+def shutdown_navigation():
+    # The Humble manager acknowledges SHUTDOWN even if a transition fails.
+    # Observe each managed node before terminating launch.
+    stop = node.create_client(ManageLifecycleNodes, '/lifecycle_manager_navigation/manage_nodes')
+    readers = {name: node.create_client(GetState, f'/{name}/get_state') for name in NAV_NODES}
+    pump(lambda: stop.service_is_ready() and
+         all(client.service_is_ready() for client in readers.values()), 3.)
+    request = ManageLifecycleNodes.Request(command=ManageLifecycleNodes.Request.SHUTDOWN)
+    assert result(stop.call_async(request)).success
+    states = {name: client.call_async(GetState.Request()) for name, client in readers.items()}
+    pump(lambda: all(item.done() for item in states.values()), 3.)
+    for name, item in states.items():
+        observed = item.result().current_state
+        assert observed.id == State.PRIMARY_STATE_FINALIZED, (name, observed)
+    last = state[-1].sample_us
+    pump(lambda: state[-1].sample_us > last, 2.)
+    assert state[-1].disabled and not state[-1].arm_epoch and not leakage
+    assert all(f.faults == 0 for f in state)
+    print('PASS Nav2 finalized', ' '.join(NAV_NODES), flush=True)
+
+
 def status_discovered():
     # Endpoint QoS may arrive before its node name in the local graph cache.
     qos.clear()
@@ -185,6 +213,7 @@ try:
     pump(lambda: state[-1].disabled and not state[-1].arm_epoch, 2.)
     print(f'PASS Nav2 NavigateToPose goal 0.55 m, odom {odom[-1].pose.pose.position.x:.3f} m, '
           f'{len(motion)} drive frames, revoked, no hardware-topic traffic', flush=True)
+    shutdown_navigation()
 finally:
     child.send_signal(signal.SIGINT)
     try:

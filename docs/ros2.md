@@ -118,6 +118,24 @@ Micro XRCE-DDS Agent。它把生产会话代码与锁定客户端编译为 Linux
 [在线与归档的共用判据](../scripts/agent_result.py)复核两次会话的反馈、时长、状态转换和请求计数。
 该试验不覆盖 ESP32 无线链路。
 
+### 虚拟导航图的正常结束顺序
+
+在同一本地域完成目标或取消导航，停止速度来源，调用 `/sim/fishbot/enable`
+撤销。等到新反馈确认禁能且授权代次为零后再结束导航生命周期。保持
+`ros2 launch` 运行，在已加载同一环境的另一个终端执行下列步骤。
+
+```bash
+ros2 service call /lifecycle_manager_navigation/manage_nodes nav2_msgs/srv/ManageLifecycleNodes '{command: 4}'
+for server in controller_server smoother_server planner_server behavior_server bt_navigator waypoint_follower velocity_smoother; do
+    ros2 lifecycle get "/$server"
+done
+```
+
+七个节点都应为 finalized。确认底盘仍有新鲜的禁能反馈，再在启动终端结束 launch。
+直接向活动节点同时发出终止信号可能与清理并发，不能用作正常关闭证明。
+[导航复验](../tests/ros2/navigation_test.py)走同一管理服务，逐个读回状态并检查新反馈。
+管理器的返回值不能单独证明所有转换成功。停止服务不替代撤权。
+
 V3 的 Feedback 追加两组 3×3 协方差和融合标记。两端需从同一修订重新编译。
 虚拟测试图之间重建 DDS 读写端点，逐帧核对会话，在同一图内比对零速申请、许可、ARMED 的请求号和授权代次。桥和诊断节点收到终止信号后先退出回调循环，桥在上下文仍有效时发送撤销，再销毁节点和上下文。发送不代表设备已确认关断。
 
