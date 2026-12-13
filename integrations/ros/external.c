@@ -16,7 +16,7 @@ enum { FB_EMPTY, FB_WITHDRAW, FB_PERMIT, FB_VELOCITY, FB_GOAL };
 static fb_ros_feedback_t s_frame;
 static fb_request_t s_value;
 static int s_action;
-static bool s_navigating, s_ready;
+static bool s_navigating, s_ready, s_observe, s_visible;
 static uint64_t s_quiet;
 
 /** \brief           DDS simulation, Python and this port use the same clock. */
@@ -32,13 +32,27 @@ static bool recent(uint64_t sample, uint64_t now, uint32_t budget) {
     return sample && now >= sample && now - sample < budget;
 }
 
+void fb_external_open(bool observe) {
+    s_observe = observe;
+    s_visible = s_navigating = s_ready = false;
+    s_frame = (fb_ros_feedback_t){0};
+    s_action = FB_EMPTY;
+    s_quiet = 0;
+}
+
+void fb_external_invalidate(void) {
+    s_visible = false;
+    s_quiet = 0;
+}
+
 bool fb_external_feedback(const fb_ros_feedback_t* sample, size_t size) {
-    if (!sample || size != sizeof *sample || !sample->session_id ||
+    if (!sample || size != sizeof *sample ||
+        (!sample->session_id && (!s_observe || sample->state != FB_FAULT)) ||
         !recent(sample->sample_us, clock_us(), 150000) ||
         sample->sample_us <= s_frame.sample_us || sample->state > FB_FAULT)
         return false;
     uint32_t delta = sample->cycle - s_frame.cycle;
-    if (sample->session_id == s_frame.session_id &&
+    if (s_frame.sample_us && sample->session_id == s_frame.session_id &&
         (!delta || delta >= UINT32_C(0x80000000)))
         return false;
     bool quiet = sample->state == FB_IDLE && sample->disabled &&
@@ -52,6 +66,7 @@ bool fb_external_feedback(const fb_ros_feedback_t* sample, size_t size) {
              memcmp(sample->counts, s_frame.counts, sizeof sample->counts))
         s_quiet = sample->sample_us;
     s_frame = *sample;
+    s_visible = true;
     return true;
 }
 
@@ -59,7 +74,7 @@ bool fb_external_snapshot(fb_control_snapshot_t* control,
                           fb_readings_t* sensors) {
     const fb_ros_feedback_t* f = &s_frame;
     uint64_t now = clock_us();
-    if (!recent(f->sample_us, now, 150000))
+    if (!s_visible || !recent(f->sample_us, now, 150000))
         return false;
     *control = (fb_control_snapshot_t){
         .sample_us = f->sample_us,
@@ -112,6 +127,8 @@ bool fb_external_snapshot(fb_control_snapshot_t* control,
 }
 
 bool fb_external_submit(const fb_mailbox_t* mail) {
+    if (s_observe)
+        return false;
     if (mail->revoke || mail->emergency) {
         s_action = FB_WITHDRAW;
         return true;
@@ -137,6 +154,8 @@ bool fb_external_submit(const fb_mailbox_t* mail) {
 
 bool fb_external_navigate(bool cancel, double x, double y, double yaw,
                           uint64_t issued) {
+    if (s_observe)
+        return false;
     if (cancel) {
         s_action = FB_WITHDRAW;
         return true;

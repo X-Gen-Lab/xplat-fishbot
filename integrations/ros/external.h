@@ -11,7 +11,16 @@
 #include <stddef.h>
 
 /**
- * \brief           Read the last unexpired simulation feedback.
+ * \brief           Reset the local sample when binding a new gateway.
+ * \param[in]       observe: Disallow every command, including withdrawals.
+ */
+void fb_external_open(bool observe);
+
+/** \brief           Mark UTC feedback unavailable on a clock discontinuity. */
+void fb_external_invalidate(void);
+
+/**
+ * \brief           Read the last unexpired feedback.
  * \param[out]      control: Owned copy on success, unchanged on failure.
  * \param[out]      sensors: Owned copy in SI units, same sample as control.
  * \return          False outside the monotonic 150 ms window.
@@ -42,7 +51,7 @@ bool fb_external_navigate(bool cancel, double x, double y, double yaw,
 bool fb_external_navigating(void);
 
 /**
- * \brief           Copy one newer simulation sample into local storage.
+ * \brief           Copy one newer monotonic sample into local storage.
  * \param[in]       sample: Borrowed generated Feedback structure.
  * \param[in]       size: Byte count of the caller's ABI structure.
  * \return          False discards stale, reordered or incompatible samples.

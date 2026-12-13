@@ -63,7 +63,7 @@ class Peer:
         message = dict(v=1, id=self.counter, type=op, **values)
         if self.session:
             message['session'] = self.session
-        if op in ('ARM', 'DRIVE', 'NAV_GOAL'):
+        if op in ('ARM', 'DRIVE', 'NAV_GOAL') or (op == 'TIME_SYNC' and self.ticket):
             message['ticket'] = self.ticket
         if op in ('ARM', 'DRIVE', 'NAV_GOAL', 'NAV_CANCEL', 'RELEASE'):
             message['lease'] = self.lease
@@ -228,7 +228,26 @@ async def exercise(peer, commands, frames, teleop, control, stale):
           'path points', len(peer.path), 'samples', len(frames), flush=True)
 
 
-async def main():
+async def run_browser(port, graph):
+    dest = Path(os.environ['FISHBOT_ROS_BROWSER'])
+    assert dest.is_absolute() and not dest.exists(), dest
+    env = dict(os.environ, FISHBOT_ROS_URL=f'http://127.0.0.1:{port}/',
+               FISHBOT_WEB_EVIDENCE=str(dest))
+    browser = await asyncio.create_subprocess_exec('node', 'tests/navigation.mjs',
+                                                   cwd='clients/web', env=env)
+    try:
+        assert await asyncio.wait_for(browser.wait(), 140) == 0
+    finally:
+        if browser.returncode is None:
+            browser.kill()
+            await browser.wait()
+    assert graph.poll() is None
+    for name in ('nav-active.png', 'nav-canceled.png', 'nav-result.png', 'ros.jsonl'):
+        assert (dest / name).stat().st_size > 0, name
+    print('PASS browser navigation on a fresh installed graph', flush=True)
+
+
+async def main(browser=False):
     domain = int(os.environ['ROS_DOMAIN_ID'])
     assert 1 <= domain <= 101 and os.environ['ROS_LOCALHOST_ONLY'] == '1'
     base = Path(get_package_share_directory('fishbot_bringup'))
@@ -262,7 +281,8 @@ async def main():
                               'mode:=simulation', 'stack:=navigation'], start_new_session=True,
                              stdout=output, stderr=subprocess.STDOUT)
     server = subprocess.Popen([sys.executable, '-B', 'integrations/mobile/server.py',
-                               '--ros', '--headless', '--port', str(port)], start_new_session=True)
+                               '--ros', '--port', str(port)] + ([] if browser else ['--headless']),
+                              start_new_session=True)
 
     async def observe_graph():
         while True:
@@ -276,9 +296,12 @@ async def main():
         await graph_ready(active)
         running = True
         assert frames and graph.poll() is None and server.poll() is None
-        async with ClientSession() as client:
-            async with client.ws_connect(f'http://127.0.0.1:{port}/ws') as ws:
-                await exercise(Peer(ws), commands, frames, teleop, control, stale)
+        if browser:
+            await run_browser(port, graph)
+        else:
+            async with ClientSession() as client:
+                async with client.ws_connect(f'http://127.0.0.1:{port}/ws') as ws:
+                    await exercise(Peer(ws), commands, frames, teleop, control, stale)
     finally:
         server.send_signal(signal.SIGINT)
         try:
@@ -311,8 +334,15 @@ async def main():
                 assert starts[name] == 1, starts
             assert '[ERROR]' not in text, 'launch reported an internal action or process failure'
             assert server.returncode in (0, 130, -signal.SIGINT), server.returncode
-    print('PASS mobile integration, physical topic isolation and finalized lifecycle')
 
 
 if __name__ == '__main__':
-    asyncio.run(main())
+    if sys.argv[1:] == ['--browser']:
+        asyncio.run(main(browser=True))
+    else:
+        subprocess.run([sys.executable, '-B', str(Path(__file__).with_name('observe_test.py'))],
+                       check=True)
+        asyncio.run(main())
+        if os.getenv('FISHBOT_ROS_BROWSER'):
+            subprocess.run([sys.executable, '-B', __file__, '--browser'], check=True)
+        print('PASS mobile integration, physical topic isolation and finalized lifecycle')

@@ -1,4 +1,4 @@
-"""Nonblocking adapter between the mobile service and one virtual Humble graph."""
+"""Nonblocking adapter between the mobile service and one local Humble graph."""
 import ctypes as ct
 import math
 import os
@@ -45,7 +45,32 @@ def origin(position, rotation):
     return None
 
 
+class ObservationClock:
+    """UTC to monotonic, for display only. Never extend a board sample."""
+
+    def __init__(self):
+        self.offset = None
+
+    def project(self, sample, before, utc, after):
+        # Charge the whole MCU sync budget plus local measurement span.
+        # Reject recovery with a previous offset across a civil clock step.
+        previous, self.offset = self.offset, utc - before
+        if (not 0 <= after - before <= 1000
+                or previous is not None and abs(self.offset - previous) > 20000):
+            return False
+        for field in ('sample_us', 'imu_us', 'sonar_us'):
+            stamp = getattr(sample, field)
+            age = utc - stamp
+            projected = before - age - 40000
+            setattr(sample, field, projected if stamp and age >= 0 and projected > 0 else 0)
+        return 0 < sample.sample_us <= after and after - sample.sample_us < 150000
+
+
 def bind(lib):
+    lib.fb_external_open.argtypes = (ct.c_bool,)
+    lib.fb_external_open.restype = None
+    lib.fb_external_invalidate.argtypes = ()
+    lib.fb_external_invalidate.restype = None
     lib.fb_external_feedback.argtypes = (ct.POINTER(Sample), ct.c_size_t)
     lib.fb_external_feedback.restype = ct.c_bool
     lib.fb_external_take.argtypes = (ct.POINTER(ct.c_uint64), ct.POINTER(ct.c_double))
@@ -59,13 +84,15 @@ def bind(lib):
 class Gateway:
     """One owner pumps rclpy, polls the C slot and serializes browser feedback."""
 
-    def __init__(self, lib):
+    def __init__(self, lib, observe=False):
         if (os.getenv("ROS_LOCALHOST_ONLY") != "1"
                 or not 1 <= int(os.getenv("ROS_DOMAIN_ID", 0)) <= 101):
-            raise RuntimeError("A separate localhost-only simulation domain is required")
+            raise RuntimeError("A separate localhost-only ROS domain is required")
         Sample.check(Feedback)
         bind(lib)
+        lib.fb_external_open(observe)
         self.lib = lib
+        self.observation = ObservationClock() if observe else None
         self.frame = self.transform = self.grid = None
         self.tf_time = self.grid_time = self.last_grid = self.path_time = 0
         self.path = []
@@ -80,10 +107,15 @@ class Gateway:
         base = File(get_package_share_directory('fishbot_bringup'))
         os.environ['FASTRTPS_DEFAULT_PROFILES_FILE'] = str(base / 'config/virtual_dds.xml')
         rclpy.init(args=[], signal_handler_options=SignalHandlerOptions.NO)
-        self.node = node = rclpy.create_node('fishbot_mobile', use_global_arguments=False)
+        self.node = node = rclpy.create_node('fishbot_observer' if observe else 'fishbot_mobile',
+                                            use_global_arguments=False, enable_rosout=False,
+                                            start_parameter_services=False)
         self.executor = SingleThreadedExecutor()
         self.executor.add_node(node)
         best = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
+        if observe:
+            node.create_subscription(Feedback, '/fishbot/status', self._feedback, best)
+            return
         node.create_subscription(Feedback, '/sim/fishbot/status', self._feedback, best)
         node.create_subscription(TFMessage, '/tf', self._transform, 10)
         node.create_subscription(OccupancyGrid, '/map', self._map, best)
@@ -100,6 +132,10 @@ class Gateway:
 
     def _feedback(self, f):
         sample = Sample.copy(f)
+        if self.observation:
+            if not self.observation.project(sample, now(), time.time_ns() // 1000, now()):
+                self.lib.fb_external_invalidate()
+                return
         if not self.lib.fb_external_feedback(sample, ct.sizeof(sample)):
             return
         if self.frame and self.frame.session_id != f.session_id:
@@ -299,11 +335,15 @@ class Gateway:
         if current - self.pulse >= 40000:
             self.pulse = req.issued_us = current
             self.heartbeat.publish(req)
+            if self.handle and self.status == 'ACTIVE':
+                self.active.publish(req)
 
     def tick(self):
         # Explicit callback budget. Observer floods cannot queue unbounded work here.
         for _ in range(12):
             self.executor.spin_once(timeout_sec=0.)
+        if self.observation:
+            return
         self._next()
         self._poll_action()
         available = self._available()
@@ -315,6 +355,8 @@ class Gateway:
         self.lib.fb_external_graph(available and not self.release, done)
 
     def telemetry(self):
+        if self.observation:
+            return None
         current = now()
         result = dict(v=1, type='NAVIGATION', status=self.status, pose=self._pose(),
                       path=self.path if 0 <= current-self.path_time < 2000000 else [],
@@ -326,15 +368,20 @@ class Gateway:
             self.last_grid = current
         return result
 
-    def close(self):
+    def _withdraw(self):
         # A lost process also loses its bridge heartbeat. No automatic resumption.
         if self.request or self.lib.fb_external_navigating():
             self._stop()
             self._poll_action()
         elif self.manual and self.frame and self.frame.request_id <= self.manual:
             self.permit.publish(Permit(session_id=self.frame.session_id, issued_us=now(), enable=False))
+
+    def close(self):
+        if not self.observation:
+            self._withdraw()
         self.executor.remove_node(self.node)
-        self.action.destroy()
+        if not self.observation:
+            self.action.destroy()
         self.node.destroy_node()
         self.executor.shutdown(timeout_sec=0.)
         rclpy.shutdown()
