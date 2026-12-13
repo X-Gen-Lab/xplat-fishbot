@@ -297,3 +297,134 @@ test('first manual movement follows the zero ACK without another timer, never qu
         globalThis.performance = oldPerformance;
     }
 });
+// Socket backpressure is independent of a board ACK. Use the real sender and
+// a controllable byte count so a short local backlog cannot be hidden by ACKs.
+function manualSocket(t, run) {
+    const before = globalThis.document;
+    let clock = 6000;
+    t.mock.method(performance, 'now', () => clock);
+    try {
+        globalThis.document = {hidden:false};
+        const sent = [];
+        const ws = {bufferedAmount:0, readyState:WebSocket.OPEN, close(){},
+            send(raw){sent.push(JSON.parse(raw));}};
+        const info = {authenticated:true, manual:true, motion:true, commissioned:false,
+            drive_ttl_ms:500, idle_s:120, mode:'mobile'};
+        const feedback = {v:1, type:'TELEMETRY', session:1, sample_us:1, fresh:true,
+            manual:true, mine:true, lease:2, arm_epoch:3, owner:'MOBILE_WIFI', state:'RUN',
+            commissioned:false, supply_ready:true, faults:0, disabled:false, write_mask:15};
+        const bot = Object.assign(Object.create(Robot.prototype), {
+            socket:ws, session:1, lease:2, epoch:3, sequence:6, request:0, pending:new Map(),
+            ticket:5, ticketAt:clock, lastDrive:clock, lastFrame:clock, lastSync:clock,
+            info, feedback, age:0, held:true, sentMotion:true, restingSeq:0,
+            lastSent:[.08,0,0], intent:[.08,0,0], events:[], message:'',
+            onFeedback(){}, onNav(){}, update(){}, resetInputs(){}
+        });
+        Object.defineProperty(bot,'localPair',{value:true});
+        run({bot, ws, sent, feedback, at:ms=>{clock=6000+ms;}});
+    } finally {globalThis.document=before;}
+}
+
+test('manual backlog coalesces steering without advancing seq, watchdog or sync', t => {
+    manualSocket(t,({bot,ws,sent,at})=>{
+        bot.lastSync=5000;
+        ws.bufferedAmount=1;
+        at(20);bot.move([.09,0,0]);
+        ws.bufferedAmount=195;
+        at(54);bot.move([0,-.2,0]);
+        at(175);bot.move([0,0,.34]);
+        assert.deepEqual(sent,[]);
+        assert.equal(bot.lastDrive,6000);
+        assert.equal(bot.sequence,6);
+        assert.equal(bot.epoch,3);
+        ws.bufferedAmount=0;
+        at(178);bot.tick();
+        assert.deepEqual(sent.map(m=>[m.type,m.seq,m.vx,m.vy,m.wz]),[['DRIVE',7,0,0,.34]]);
+        at(220);bot.move([.1,0,0]);
+        assert.equal(sent.length,1);
+        bot.receive({v:1,type:'ACK',op:'DRIVE',id:1,ticket:6,session:1});
+        assert.equal(sent[1].vx,.1);
+    });
+});
+
+test('release and dead zone send a single priority zero despite a small backlog', t => {
+    manualSocket(t,({bot,ws,sent,at,feedback})=>{
+        at(20);bot.move([.15,0,0]);
+        ws.bufferedAmount=162;
+        at(21);bot.move([0,0,0]);
+        bot.rest();bot.rest();
+        assert.deepEqual(sent.map(s=>[s.type,s.seq,s.vx]),[['DRIVE',7,.15],['DRIVE',8,0]]);
+        assert.equal(bot.epoch,3);
+        at(55);bot.move([.25,0,0]);
+        for (const id of [1,2]) bot.receive({v:1,type:'ACK',op:'DRIVE',id,ticket:6+id,session:1});
+        at(80);bot.tick();
+        assert.equal(sent.length,2);
+        ws.bufferedAmount=0;
+        bot.receive({...feedback,last_seq:7});
+        bot.tick();
+        assert.ok(sent.every((m,i)=>i===0||m.vx===0));
+        bot.receive({...feedback,disabled:true,write_mask:0,last_seq:8});
+        for(const id of [...bot.pending.keys()])
+            bot.receive({v:1,type:'ACK',op:'DRIVE',id,ticket:6+id,session:1});
+        bot.tick();
+        assert.equal(sent.at(-1).vx,.25);
+        ws.bufferedAmount=512;
+        bot.rest();
+        assert.equal(sent.at(-1).vx,0);
+        assert.equal(sent.at(-1).type,'DRIVE');
+        assert.equal(bot.epoch,3);
+    });
+});
+
+test('manual congestion cannot postpone the 500 ms deadline or resume after it', t => {
+    manualSocket(t,({bot,ws,sent,at})=>{
+        ws.bufferedAmount=120;
+        at(499.999);bot.lastFrame=bot.ticketAt=6499;bot.tick();
+        assert.equal(sent.length,0);
+        at(500);bot.tick();
+        ws.bufferedAmount=0;
+        at(530);bot.move([.22,0,0]);bot.tick();
+        assert.deepEqual(sent.map(x=>x.type),['RELEASE']);
+        assert.equal(bot.epoch,0);
+        assert.deepEqual(bot.intent,[0,0,0]);
+    });
+});
+
+test('first ARM zero can follow a buffered sync, no nonzero is queued',t=>{
+    manualSocket(t,({bot,ws,sent,at,feedback})=>{
+        Object.assign(bot,{epoch:0,armAccepted:true,held:false,sentMotion:false,
+            intent:[0,0,0],lastDrive:0});
+        ws.bufferedAmount=72;
+        bot.receive({...feedback,state:'ARMED',disabled:true,write_mask:0,last_seq:0});
+        at(4);bot.move([.18,0,0]);
+        assert.deepEqual(sent.map(x=>[x.type,x.seq,x.vx]),[['DRIVE',1,0]]);
+        assert.equal(bot.epoch,3);
+    });
+});
+
+test('a backlog never delays STOP or relaxes the hard socket limit',t=>{
+    manualSocket(t,({bot,ws,sent,at})=>{
+        ws.bufferedAmount=80;
+        at(30);bot.move([.11,0,0]);
+        bot.release(true);
+        assert.deepEqual(sent.map(x=>x.type),['STOP']);
+        assert.equal(bot.epoch,0);
+    });
+    manualSocket(t,({bot,ws,sent,at})=>{
+        ws.bufferedAmount=513;
+        at(52);bot.tick();
+        assert.equal(sent.length,0);
+        assert.equal(bot.connected,false);
+        assert.equal(bot.lease,0);
+    });
+});
+
+test('legacy drive and exhausted sequence still withdraw without sending motion',t=>{
+    for(const legacy of [true,false]) manualSocket(t,({bot,ws,sent,at})=>{
+        if(legacy) {delete bot.info.drive_ttl_ms;ws.bufferedAmount=1;}
+        else bot.sequence=0xffffffff;
+        at(51);bot.tick();
+        assert.deepEqual(sent.map(x=>x.type),['RELEASE']);
+        assert.equal(bot.epoch,0);
+    });
+});

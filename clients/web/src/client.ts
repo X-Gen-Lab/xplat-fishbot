@@ -19,6 +19,7 @@ type Reply = {
 };
 const now = () => performance.now();
 const MANUAL_DRIVE_MS = 500;
+const MAX_BUFFERED_BYTES = 512;
 
 export class Robot {
     info: Info | null = null;
@@ -190,7 +191,7 @@ export class Robot {
     private send(op: Op, data = {}) {
         const ws = this.socket;
         if (!ws || ws.readyState !== WebSocket.OPEN || this.pending.size >= 8
-            || ws.bufferedAmount > 512 || this.request >= 0xffffffff) {
+            || ws.bufferedAmount > MAX_BUFFERED_BYTES || this.request >= 0xffffffff) {
             this.close('链路堵塞或会话失效，请重新连接');
             return;
         }
@@ -412,12 +413,26 @@ export class Robot {
         // tick() independently withdraws when the send interval expires.
         // A release zero may overtake the ACK, never the preceding wire frame.
         if (!neutral && this.waiting('DRIVE')) return;
-        if (this.socket?.bufferedAmount || this.sequence >= 0xffffffff) {
+        if (this.sequence >= 0xffffffff) {
             this.release();
-            this.warn('发送队列未清空，已请求撤销');
+            this.warn('驾驶序号已用完，请重新申请控制权');
             return;
         }
-        const [vx,vy,wz] = this.restingSeq ? [0,0,0] : this.intent;
+        const [vx,vy,wz] = neutral || this.restingSeq ? [0,0,0] : this.intent;
+        const buffered = this.socket?.bufferedAmount ?? 0;
+        if (buffered > MAX_BUFFERED_BYTES)
+            return this.close('发送积压过多，已断开，请重新连接');
+        if (buffered) {
+            if (!this.driveWindow) {
+                this.release();
+                this.warn('发送队列未清空，已请求撤销');
+                return;
+            }
+            // Retry from tick() using the latest intent and ticket. Only the
+            // initial ARM zero and a single priority stop can follow queued bytes.
+            const initialZero = this.sequence === 0 && !vx && !vy && !wz;
+            if (!neutral && !initialZero) return;
+        }
         this.lastSent = [vx,vy,wz];
         this.sentMotion = !!(vx || vy || wz);
         this.send('DRIVE', {lease:this.lease, ticket:this.ticket, arm_epoch:this.epoch,
@@ -446,15 +461,20 @@ export class Robot {
             const gap = t - this.lastDrive;
             const changing = this.driveWindow && !this.restingSeq && this.held && this.sentMotion
                 && this.intent.some((v,i) => this.lastSent[i] !== v);
-            if ((!this.keepControl && !this.held && t - this.armedAt >= 5000) || gap >= this.sendGap)
+            if ((!this.keepControl && !this.held && t - this.armedAt >= 5000) || gap >= this.sendGap) {
+                const blocked = this.driveWindow && this.socket.bufferedAmount;
                 this.release();
-            else if (gap >= (changing ? 20 : 48) ||
+                if (blocked && this.connected) this.warn('500 ms 内未能更新速度，已请求释放控制权');
+            } else if (gap >= (changing ? 20 : 48) ||
                 (this.localPair && !this.restingSeq && !this.sentMotion && this.held &&
                  this.intent.some(v => v !== 0) && !this.socket.bufferedAmount)) {
                 // Send the first nonzero vector as soon as the previous ACK allows.
                 this.drive();
             }
         }
+        // Do not add a diagnostic sync behind a manual speed or a busy socket.
+        if (!this.socket || (this.driveWindow && (this.socket.bufferedAmount || this.waiting('DRIVE'))))
+            return;
         const interval = !this.lease || this.epoch ? 1000 : this.navigating ? 75 : 30;
         const refreshROS = this.enabled && this.info.mode === 'ros' && this.lastSync < this.lastDrive
             && t - this.lastDrive >= 20 && t - this.lastDrive < 44;
