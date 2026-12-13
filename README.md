@@ -1,8 +1,21 @@
-# XPlat FishBot V3
+# XPlat FishBot V4.0.0 — Mobile Control Edition
 
-面向 [FishBot 四驱 V2 板卡](boards/fishbot_4wd_v2/README.md)的底盘控制与工程平台。ESP32-S3 的 Local、micro-ROS 固件和 Linux 虚拟底盘共用 C99 运动学、速度规划、PI、安全监督和状态估计。Host 可独立重放故障，ROS 2 Humble 可在本机建图与导航。
+面向 [FishBot 四驱 V2 板卡](boards/fishbot_4wd_v2/README.md)的底盘控制与工程平台。ESP32-S3 的 Local、Mobile、micro-ROS、Hybrid 固件和 Linux 虚拟底盘共用 C99 运动学、速度规划、PI、安全监督和状态估计。Host 可独立重放故障，ROS 2 Humble 可在本机建图与导航。
 
-**当前 3.0.0 为软件验证版本，实物禁止驱动。** `commissioned=false`，轮位和方向待签收。M2 曾未起转，超声近距记录不符，IMU 安装与里程未标定。软件关断不能证明电机已经失能。真实网络、闭环和负载待独立验收。请先读[实物限制](docs/verification.md)及[材料归属](notices/README.md)。
+**当前 4.0.0 是待验候选，尚未发行，实物禁止驱动。** `commissioned=false`，轮位和方向待签收。M2 曾未起转，超声近距记录不符，IMU 安装与里程未标定。软件关断不能证明电机已经失能。真实网络、闭环和负载待独立验收。请先读[实物限制](docs/verification.md)及[材料归属](notices/README.md)。
+
+## 打开手机控制台
+
+在 Linux x86_64 独立检出中准备 GCC、系统 Python 3.10 或 3.12、pip、Node 24.14.1 与 npm 11.11.0。
+
+```bash
+bash scripts/web.sh build
+bash scripts/mobile.sh
+```
+
+本机打开 http://127.0.0.1:8765/。在设备页核对虚拟底盘，进入控制页申请控制权、等待静止和就绪，再申请运动许可。松手撤销。手机经可信 HTTPS 接入时参见[虚拟底盘](docs/host.md)和[实物接入](docs/network.md)。未签收实物只允许观测及受控网络配置。
+
+[操作手册](docs/web.md) · [协议 v1](docs/mobile-protocol.md) · [仲裁决定](docs/decisions/0003-mobile.md) · [版本说明](docs/release-4.0.0.md)
 
 ## 快速开始软件验证
 
@@ -14,7 +27,7 @@ bash scripts/build.sh sil "$HOME/fishbot-sil-$(git rev-parse --short HEAD)"
 python3 -B scripts/preview.py
 ```
 
-SIL 输出路径必须尚不存在。查看 `report.json`、同名输入和 CSV，按[模型与指标](docs/control.md)解读。打开 `build/preview/index.html` 可用方向键浏览 35 张 C 渲染帧。常见故障先查 [OLED 页面与故障码](docs/panel.md)及串口的 `fishbot`、`timing`。切页和重连均不会清除锁存。
+SIL 输出路径必须尚不存在。查看 `report.json`、同名输入和 CSV，按[模型与指标](docs/control.md)解读。打开 `build/preview/index.html` 可用方向键浏览 40 张 C 渲染帧。常见故障先查 [OLED 页面与故障码](docs/panel.md)及串口的 `fishbot`、`timing`。切页和重连均不会清除锁存。
 
 ## 从配置到装配
 
@@ -28,12 +41,15 @@ SIL 输出路径必须尚不存在。查看 `report.json`、同名输入和 CSV�
 bash scripts/build.sh host
 bash scripts/build.sh local
 bash scripts/build.sh microros
+bash scripts/web.sh build
+bash scripts/build.sh mobile
+bash scripts/build.sh hybrid
 bash scripts/qemu.sh build/local/current
 bash scripts/qemu.sh build/microros/build
 ```
 
 ## ROS 2 与交付
 
-在独立 Humble 终端按[主机图与接口](docs/ros2.md)安装依赖，用空闲域执行 `FISHBOT_ROS_DOMAIN=81 bash scripts/ros_check.sh "$(mktemp -d)"`。模拟建图和 Nav2 使用本机激光及虚拟底盘。V3 的 Feedback 格式有变，必须同时重建两端。
+在独立 Humble 终端按[主机图与接口](docs/ros2.md)安装依赖，用空闲域执行 `FISHBOT_ROS_DOMAIN=81 bash scripts/ros_check.sh "$(mktemp -d)"`。模拟建图和 Nav2 使用本机激光及虚拟底盘。两端从同一提交重建。按网关章节连接手机浏览器，实物 UTC 观测入口禁止请求运动。
 
 按[软件放行条件](docs/verification.md)在同一提交运行隔离复验、远端 CI、独立审查与 QA。保留仓外证据，禁止发布未经授权的工件。参与开发前阅读[工程维护规则](AGENTS.md)。
