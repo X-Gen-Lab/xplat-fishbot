@@ -4,16 +4,19 @@ import math
 import signal
 import subprocess
 import time
+from pathlib import Path
 
 import rclpy
 from action_msgs.msg import GoalStatus
+from ament_index_python.packages import get_package_share_directory
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus
 from fishbot_interfaces.msg import DriveCommand, Feedback, Permit
 from geometry_msgs.msg import Twist
 from nav2_msgs.action import NavigateToPose
 from nav_msgs.msg import OccupancyGrid, Odometry
 from rclpy.action import ActionClient
-from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data as best
+from rclpy.parameter import Parameter
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy, qos_profile_sensor_data as best
 from sensor_msgs.msg import JointState, LaserScan
 from std_srvs.srv import SetBool, Trigger
 from tf2_msgs.msg import TFMessage
@@ -27,10 +30,15 @@ for arguments in (['mode:=simulation', 'calibrated:=true'],
                                or 'require measured' in bad.stdout + bad.stderr)
 print('PASS launch refuses mixed calibration and missing measured extrinsics', flush=True)
 
+base = Path(get_package_share_directory('fishbot_bringup'))
+os.environ['FASTRTPS_DEFAULT_PROFILES_FILE'] = str(base / 'config/virtual_dds.xml')
 rclpy.init()
-node = rclpy.create_node('fishbot_navigation_qa')
+node = rclpy.create_node('fishbot_navigation_qa',
+                         parameter_overrides=[Parameter('use_sim_time', value=True)])
 state, diag, odom, scan, joints, grid, motion, leakage = [], [], [], [], [], [], [], []
 edges = {}
+base_stamps = set()
+map_stamps = set()
 for msg, topic, dest in [(Feedback, '/sim/fishbot/status', state),
                          (DriveCommand, '/sim/fishbot/drive', motion),
                          (Feedback, '/fishbot/status', leakage),
@@ -46,6 +54,14 @@ node.create_subscription(DiagnosticArray, '/diagnostics',
 def transforms(msg):
     for frame in msg.transforms:
         edges.setdefault(frame.child_frame_id, set()).add(frame.header.frame_id)
+        if frame.child_frame_id == 'base_link':
+            base_stamps.add(ns(frame))
+        if frame.child_frame_id == 'odom':
+            map_stamps.add(ns(frame))
+
+
+def ns(msg):
+    return msg.header.stamp.sec * 1000000000 + msg.header.stamp.nanosec
 
 
 node.create_subscription(TFMessage, '/tf', transforms, 20)
@@ -99,10 +115,19 @@ def wait_for_navigation():
     pump(ready, 25.)
 
 
+def status_discovered():
+    # Endpoint QoS may arrive before its node name in the local graph cache.
+    qos.clear()
+    for endpoint in node.get_subscriptions_info_by_topic('/sim/fishbot/status'):
+        qos[endpoint.node_name] = endpoint.qos_profile.reliability
+    return {'fishbot_bridge', 'fishbot_diagnostics'} <= qos.keys()
+
+
 try:
-    pump(lambda: state and diag and odom and scan and joints and grid
+    qos = {}
+    pump(lambda: state and diag and diag[-1].values and odom and scan and joints and grid
          and {'base_link', 'odom', 'laser', 'wheel_fl', 'imu_link', 'sonar_link'} <= edges.keys()
-         and active.service_is_ready() and control.service_is_ready(), 35.)
+         and active.service_is_ready() and control.service_is_ready() and status_discovered(), 35.)
     assert not leakage and state[-1].disabled and not motion
     assert joints[-1].name == ['hub_fl', 'hub_fr', 'hub_rl', 'hub_rr']
     assert diag[-1].level == DiagnosticStatus.OK and diag[-1].hardware_id == 'fishbot_simulation'
@@ -111,6 +136,8 @@ try:
     assert len(scan[-1].ranges) == 360 and grid[-1].info.width > 80
     assert 0 in grid[-1].data and max(grid[-1].data) > 0
     wait_for_navigation()
+    assert qos['fishbot_bridge'] == ReliabilityPolicy.BEST_EFFORT, qos
+    assert qos['fishbot_diagnostics'] == ReliabilityPolicy.RELIABLE, qos
     print('PASS installed physical-topic isolation, diagnostics, wheel TF, SLAM map and Nav2 active',
           flush=True)
 
@@ -123,6 +150,8 @@ try:
     goal = NavigateToPose.Goal()
     goal.pose.header.frame_id = 'map'
     goal.pose.header.stamp = node.get_clock().now().to_msg()
+    assert node.count_publishers('/clock') == 1
+    assert 0 <= time.monotonic_ns() - ns(goal.pose) < 150000000
     goal.pose.pose.position.x = .55
     goal.pose.pose.orientation.w = 1.
     handle = result(nav.send_goal_async(goal), idle=True)
@@ -135,6 +164,23 @@ try:
     # Independently compare motion even if the action reports success after TF loss.
     assert math.hypot(position.x - .55, position.y) <= .13 and not leakage, (position, state[-1:])
     assert all(f.faults == 0 for f in state)
+    # Before the first feedback, STALE with no values is the only valid report.
+    observed = False
+    for report in diag:
+        observed |= bool(report.values)
+        assert report.hardware_id == 'fishbot_simulation'
+        if observed:
+            assert report.values and report.level == DiagnosticStatus.OK, report
+        else:
+            assert report.level == DiagnosticStatus.STALE, report
+    assert observed
+    # Require live, advancing map transforms and actual co-sampled measurements.
+    samples = {f.sample_us * 1000 for f in state}
+    assert all(b.sample_us > a.sample_us for a, b in zip(state, state[1:]))
+    assert all(ns(s) % 1000 == 0 for s in scan)
+    shared = samples & base_stamps & set(map(ns, odom)) & set(map(ns, scan)) & set(map(ns, joints))
+    assert len(shared) >= 2 and len(map_stamps) >= 2
+    print('PASS monotonic simulation clock, co-sampled scan/TF/odom/joints', len(shared))
     assert result(control.call_async(SetBool.Request(data=False))).success
     pump(lambda: state[-1].disabled and not state[-1].arm_epoch, 2.)
     print(f'PASS Nav2 NavigateToPose goal 0.55 m, odom {odom[-1].pose.pose.position.x:.3f} m, '

@@ -16,6 +16,7 @@
 #include <fishbot_interfaces/msg/feedback.hpp>
 #include <fishbot_interfaces/msg/permit.hpp>
 #include <rclcpp/rclcpp.hpp>
+#include <rosgraph_msgs/msg/clock.hpp>
 #include <sensor_msgs/msg/joint_state.hpp>
 #include <sensor_msgs/msg/laser_scan.hpp>
 
@@ -25,6 +26,7 @@ using Permit = fishbot_interfaces::msg::Permit;
 using Feedback = fishbot_interfaces::msg::Feedback;
 using Joint = sensor_msgs::msg::JointState;
 using Scan = sensor_msgs::msg::LaserScan;
+using Clock = rosgraph_msgs::msg::Clock;
 
 /** \brief           Range along a ray to one wall of a rectangular room. */
 double wall(double position, double direction, double extent) {
@@ -39,6 +41,7 @@ class Simulator : public rclcpp::Node {
     fb_mailbox_t input_{};
     rclcpp::Subscription<Drive>::SharedPtr drives_;
     rclcpp::Subscription<Permit>::SharedPtr permits_;
+    rclcpp::Publisher<Clock>::SharedPtr clock_;
     rclcpp::Publisher<Feedback>::SharedPtr status_;
     rclcpp::Publisher<Joint>::SharedPtr joints_;
     rclcpp::Publisher<Scan>::SharedPtr scans_;
@@ -46,15 +49,21 @@ class Simulator : public rclcpp::Node {
     std::chrono::steady_clock::time_point previous_{};
     double radius_;
 
-    /** \brief           Apply the same epoch conversion as the board. */
+    /** \brief           Share CLOCK_MONOTONIC with the local bridge. */
+    static uint64_t stamp_us() {
+        using namespace std::chrono;
+        const auto t = steady_clock::now().time_since_epoch();
+        return duration_cast<microseconds>(t).count();
+    }
+
+    /** \brief           Apply the board's age limits on local time. */
     bool receive(fb_request_t& r, uint64_t issued, uint32_t ttl) {
         using namespace std::chrono;
         auto gap = duration_cast<microseconds>(steady_clock::now() - previous_);
         uint64_t at =
             plant_.sample_us + std::min<int64_t>(gap.count(), FB_PERIOD_US - 1);
         return r.session == input_.session &&
-               fb_command_window(&r, issued, now().nanoseconds() / 1000, ttl, 0,
-                                 at);
+               fb_command_window(&r, issued, stamp_us(), ttl, 0, at);
     }
 
     /** \brief           Import a zero-velocity authorization or withdrawal. */
@@ -117,16 +126,20 @@ class Simulator : public rclcpp::Node {
         input_ = {};
         input_.session = session;
         const auto& c = plant_.control;
+        const uint64_t sample = stamp_us();
+        const rclcpp::Time when(sample * 1000);
+        Clock tick;
+        tick.clock = when;
+        clock_->publish(tick);
         if (c.cycle % 2)
             return;
-        auto when = now();
         Feedback f;
         f.session_id = c.session;
         f.idle_token = c.idle_token;
         f.arm_epoch = c.arm_epoch;
         f.request_id = c.request_id;
         f.last_seq = c.last_seq;
-        f.sample_us = when.nanoseconds() / 1000;
+        f.sample_us = sample;
         f.cycle = c.cycle;
         f.disabled = c.disabled;
         f.commissioned = c.cfg.commissioned;
@@ -186,9 +199,11 @@ class Simulator : public rclcpp::Node {
     Simulator() : Node("fishbot_simulator") {
         fb_plant_init(&plant_, declare_parameter("mecanum", false), 42);
         radius_ = FB_SIM_RADIUS_M;
-        input_.session = now().nanoseconds();
+        input_.session = now().nanoseconds(); /* Identity only. */
+        clock_ = create_publisher<Clock>("/clock", 1);
         auto latest = rclcpp::QoS(1).best_effort();
-        status_ = create_publisher<Feedback>("/sim/fishbot/status", latest);
+        /* The monitor requests reliable data. Control stays best effort. */
+        status_ = create_publisher<Feedback>("/sim/fishbot/status", 1);
         scans_ = create_publisher<Scan>("/scan", 1);
         joints_ = create_publisher<Joint>("/joint_states", 1);
         permits_ = create_subscription<Permit>(

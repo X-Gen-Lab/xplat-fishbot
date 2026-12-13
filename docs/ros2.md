@@ -41,6 +41,12 @@ ros2 launch fishbot_bringup robot.launch.py mode:=simulation stack:=navigation
 | `mode:=mapping` | 需要独立测量的 `model`、`params` 和 `calibrated:=true`。使用真实激光及 SLAM Toolbox |
 | `mode:=navigation` | 同上，另需已验地图 YAML 的 `map` 路径。Nav2 启动定位与规划，`/cmd_vel` 归导航来源 |
 
+虚拟导航在启动子进程前指定[本机 Fast DDS 配置](../ros2/src/fishbot_bringup/config/virtual_dds.xml)。
+它只允许 127.0.0.1，向系统申请 2 MiB 的 UDP 接收缓冲以容纳同时发现时的突发流量。
+内核可限制实际大小，配置不修改系统参数。需要接入的仿真客户端在初始化 ROS 前也应设置
+`FASTRTPS_DEFAULT_PROFILES_FILE="$(ros2 pkg prefix --share fishbot_bringup)/config/virtual_dds.xml"`
+并导出该变量。资格测试使用独立进程自动设置，实物终端应独立启动。
+
 仿真图拒绝实物参数、默认域及非本机传输。实物建图与导航拒绝仓内参考模型。
 `calibrated` 仅声明主机外参的来源，不能授权电机。当前固件拒绝驱动。不要在
 同一 DDS 域同时运行仿真和实物图，也不要将虚拟协议重映射到实物接口。
@@ -66,9 +72,19 @@ ros2 launch fishbot_bringup robot.launch.py mode:=simulation stack:=navigation
 
 导航还要求有效里程、300 ms 内的新鲜激光、500 ms 内的地图定位。定位的 TF
 允许最多 100 ms 的发布前推，超前量不延长有效期。实物 AMCL 的
-`transform_tolerance` 应在此限度内。ROS 桥使用 UTC 微秒表示跨进程采样时刻，
-本机看门使用单调时间。虚拟设备按每次 10 ms 固定步进，DDS 封装按发布时刻
-换算传感器年龄。此图受宿主调度影响，确定性重放以无 DDS 的 SIL 场景为准。
+`transform_tolerance` 应在此限度内。实物桥使用 UTC 微秒校验跨设备采样时间。
+来源间隔与撤销定时器始终使用单调时钟。
+
+虚拟图只允许在同一 Linux 主机和独立域运行。每个域只启动一个模拟器。
+它以本机 CLOCK_MONOTONIC 微秒为时间轴，按 100 Hz 发送 `/clock`。
+机器人模型、SLAM、Nav2 和仿真客户端启用 `use_sim_time`。同一步的反馈、
+关节、扫描、里程和 TF 共用微秒精度的采集戳。桥与诊断按解析后的虚拟状态
+话题选择同一单调时钟。这样即使不同 DDS 话题乱序，年龄也不依赖最新的
+`/clock` 包。仿真暂停或断流时看门仍会运行。不得将虚拟戳作为 UTC 使用。
+模拟器为只读诊断提供可靠的最新一帧，历史深度 1，控制桥仍只请求尽力传输。
+失联或超龄仍报告 STALE，恢复后以新帧展示控制器保留的历史。实物状态的 QoS 不变。
+底盘每次推进固定 10 ms，传感器相对年龄来自模型。实时发布受宿主调度影响，
+确定性重放以无 DDS 的 SIL 场景为准。
 
 板端 IMU 有效期为 50 ms。桥端另检查包含传输的 100 ms 上限，超声为 250 ms。
 两种传感器各自要求采样时间递增且模 2³² 序号前进，会话重建后重新建基线。

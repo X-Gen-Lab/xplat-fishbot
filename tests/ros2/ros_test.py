@@ -127,6 +127,13 @@ try:
     assert facts['reason'] == '10' and facts['fault_write_mask'] == '3'
     assert facts['off_failed'] == 'False' and facts['off_failures'] == '7'
     assert facts['timing_faults'] == '2'
+    pump(.25)
+    again = reports[-1].status[0]
+    assert again.level == DiagnosticStatus.ERROR and not access(True)
+    restored = {kv.key: kv.value for kv in again.values}
+    assert int(restored['cycle']) > int(facts['cycle'])
+    assert all(restored[k] == facts[k] for k in ('reason', 'faults', 'off_failures', 'timing_faults'))
+    print('PASS stale diagnostics recover with advancing fault evidence and disabled access')
     print('PASS diagnostic observation, fault and stale states with preserved fault count')
 finally:
     child.send_signal(signal.SIGINT)

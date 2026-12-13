@@ -3,6 +3,7 @@
 from math import cos, sin, isfinite
 from time import monotonic_ns, time_ns
 
+from rclpy.clock import Clock, ClockType
 from rclpy.node import Node
 from lifecycle import serve
 from rclpy.qos import QoSProfile, ReliabilityPolicy
@@ -72,6 +73,8 @@ def source_us(stamp):
 
 
 class Bridge(Node):
+    virtual = False
+
     def __init__(self):
         super().__init__('fishbot_bridge')
         self.state = None
@@ -94,15 +97,19 @@ class Bridge(Node):
                                      lambda t, src=name: self.command(src, t), LATEST)
         if not self.nav_ready:
             self.create_subscription(Twist, '/cmd_vel', lambda t: self.command('standard', t), LATEST)
-        self.create_subscription(Feedback, '/fishbot/status', self.feedback, LATEST)
+        status = self.create_subscription(Feedback, '/fishbot/status', self.feedback, LATEST)
+        self.virtual = status.topic_name == '/sim/fishbot/status'
         self.create_subscription(LaserScan, '/scan', self.scan, LATEST)
         self.create_subscription(TFMessage, '/tf', self.transforms, 10)
         self.create_service(SetBool, '/fishbot/enable', self.enable)
-        self.create_timer(.05, self.tick)
+        # A missing /clock must never suspend revocation.
+        self.create_timer(.05, self.tick, clock=Clock(clock_type=ClockType.STEADY_TIME))
 
-    @staticmethod
-    def recent(t, budget):
-        return 0 < t and 0 <= utc() - t < budget
+    def source_now(self):
+        return mono() if self.virtual else utc()
+
+    def recent(self, t, budget):
+        return 0 < t and 0 <= self.source_now() - t < budget
 
     def scan(self, scan):
         if self.source == 'nav' and not self.nav_ok():
@@ -124,7 +131,7 @@ class Bridge(Node):
                          and abs(q.x*q.x + q.y*q.y + q.z*q.z + q.w*q.w - 1) < 1.e-3)
                 # AMCL and SLAM Toolbox may post-date TF by their transform tolerance.
                 # Never extend the age limit by counting that time as future health.
-                now = utc()
+                now = self.source_now()
                 self.map_at = min(now, timestamp) if valid and timestamp <= now + 100000 else 0
                 if self.source == 'nav' and not self.nav_ok():
                     self.stop()
@@ -155,7 +162,7 @@ class Bridge(Node):
             if now - previous >= 150000 or not self.healthy():
                 self.stop()
         if not self.revoking:
-            self.frames[src] = now, utc(), v
+            self.frames[src] = now, self.source_now(), v
 
     def fresh(self, src):
         return src in self.frames and mono() - self.frames[src][0] < 150000
@@ -169,10 +176,10 @@ class Bridge(Node):
     def stop(self):
         session = self.state.session_id if self.state else 0
         if not self.revoking:
-            self.revoke_at = utc()
+            self.revoke_at = self.source_now()
             self.revoke_session = session
             self.revoke_token = self.state.idle_token if self.state else 0
-        self.permits.publish(Permit(enable=False, session_id=session, issued_us=utc()))
+        self.permits.publish(Permit(enable=False, session_id=session, issued_us=self.source_now()))
         self.revoking = True
         self.source = None
         self.pending = self.epoch = self.sent = 0
@@ -193,7 +200,7 @@ class Bridge(Node):
             return res
         self.source = src
         self.pending = mono()
-        self.request = max(self.request + 1, f.request_id + 1, utc())
+        self.request = max(self.request + 1, f.request_id + 1, self.source_now())
         self.permits.publish(Permit(enable=True, session_id=f.session_id, idle_token=f.idle_token,
                                     request_id=self.request, issued_us=self.frames[src][1]))
         res.success, res.message = True, 'requested ' + src + ', wait for matching ARMED status'

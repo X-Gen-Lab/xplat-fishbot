@@ -4,6 +4,7 @@ from xml.etree import ElementTree
 from ament_index_python.packages import get_package_share_directory as share
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, OpaqueFunction, IncludeLaunchDescription
+from launch.actions import SetEnvironmentVariable
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
@@ -12,7 +13,7 @@ from launch_ros.actions import Node
 def include(package, launch_file, **arguments):
     path = Path(share(package)) / 'launch' / launch_file
     return IncludeLaunchDescription(PythonLaunchDescriptionSource(str(path)),
-                                    launch_arguments=dict(use_sim_time='false', **arguments).items())
+                                    launch_arguments={'use_sim_time': 'false', **arguments}.items())
 
 
 def virtual_navigation():
@@ -24,7 +25,7 @@ def virtual_navigation():
                  'trans_stopped_velocity': '0.02', 'robot_radius': '0.26',
                  'base_frame_id': 'base_link', 'robot_base_frame': 'base_link'}
     adjusted = RewrittenYaml(source_file=str(params), param_rewrites=overrides, convert_types=True)
-    return include('nav2_bringup', 'navigation_launch.py', params_file=adjusted,
+    return include('nav2_bringup', 'navigation_launch.py', params_file=adjusted, use_sim_time='true',
                    autostart='True', use_composition='False')
 
 
@@ -61,17 +62,22 @@ def setup(ctx):
     nav = mode == 'navigation' or stack == 'navigation'
     actions = [
         Node(package='robot_state_publisher', executable='robot_state_publisher',
-             parameters=[{'robot_description': urdf.read_text()}]),
-        Node(package='fishbot_bringup', executable='diagnostics', remappings=remaps),
+             parameters=[{'robot_description': urdf.read_text(), 'use_sim_time': sim}]),
+        Node(package='fishbot_bringup', executable='diagnostics', remappings=remaps,
+             parameters=[{'use_sim_time': sim}]),
         Node(package='fishbot_bringup', executable='bridge', output='screen',
-             parameters=[{'navigation_calibrated': nav}],
+             parameters=[{'navigation_calibrated': nav, 'use_sim_time': sim}],
              remappings=remaps + ([('/nav/cmd_vel', '/cmd_vel')] if nav else []))
     ]
     if sim:
+        if nav:
+            # Provision loopback discovery queues before launching any participants.
+            actions.insert(0, SetEnvironmentVariable('FASTRTPS_DEFAULT_PROFILES_FILE',
+                                                     str(base / 'config/virtual_dds.xml')))
         actions.append(Node(package='fishbot_bringup', executable='simulator', output='screen',
                             parameters=[{'mecanum': value('mecanum') == 'true'}]))
         if stack != 'standalone':
-            actions.append(include('slam_toolbox', 'online_async_launch.py',
+            actions.append(include('slam_toolbox', 'online_async_launch.py', use_sim_time='true',
                                    slam_params_file=str(base / 'config/virtual_slam.yaml')))
         if nav:
             actions.append(virtual_navigation())

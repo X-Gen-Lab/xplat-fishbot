@@ -246,3 +246,32 @@ for session, seq, delay, accepted in (
                              sonar_us=b.utc()-delay, range_m=.5))
     assert len(node.imu) == len(node.sonar) == accepted
 print('PASS ROS sensor reordering, duplicate stamps, session restart and wrap')
+
+# A host civil-time step changes the age of real observations only. Local
+# simulation time and the revocation timer must still advance without /clock.
+before = b.utc
+for shift in (755621, -251874):
+    fresh()
+    feedback(2)
+    clock += 20000
+    speed()
+    assert node.drives
+    b.utc = lambda: before() + shift
+    node.tick()
+    assert node.revoking and not node.healthy()
+    b.utc = before
+
+    fresh()
+    node.virtual = True
+    node.state.sample_us = clock
+    node.source = 'nav'
+    node.nav_ready = node.state.odom_valid = True
+    node.map_at = node.scan_at = clock
+    b.utc = lambda: before() + shift
+    clock += 20000
+    assert node.healthy() and node.nav_ok()
+    clock = node.status_at + 150000
+    node.tick()
+    assert node.revoking and node.permits[-1].issued_us == clock
+    b.utc = before
+print('PASS physical UTC discontinuities revoke, simulated source and watchdog stay monotonic')

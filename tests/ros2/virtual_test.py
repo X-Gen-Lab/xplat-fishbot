@@ -73,7 +73,7 @@ def arm():
     token = state[-1].idle_token
     stamp = state[-1].sample_us
     until(lambda: ranges[-1].header.stamp.sec * 1000000 + ranges[-1].header.stamp.nanosec // 1000 > stamp
-          and 0 <= time.time_ns() // 1000 - state[-1].sample_us < 150000, 1., zero)
+          and 0 <= time.monotonic_ns() // 1000 - state[-1].sample_us < 150000, 1., zero)
     assert state[-1].disabled and state[-1].idle_token == token and not state[-1].faults
     request = enable.call_async(SetBool.Request(data=True))
     until(request.done, 2.)
