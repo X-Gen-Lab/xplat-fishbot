@@ -5,7 +5,7 @@ from hashlib import sha256
 import math
 import re
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import shutil
 import subprocess
 import sys
@@ -50,6 +50,36 @@ def checked_record(mode, current):
             record["source"] == current and current["clean"], "not a clean cold build of HEAD")
     require(record["image"] == verify(mode), f"{mode}: image, configuration or input drift")
     return record
+
+
+ROS_CHECK = 'if [[ -n "$1" ]]; then source "$1"; fi; exec bash scripts/ros_check.sh "$2"'
+
+
+def check_commands(steps, driver):
+    """Verify the whole argv for each checkout, including shared output roots."""
+    for key, step in steps.items():
+        cmd = step["command"]
+        require(isinstance(cmd, list) and all(isinstance(arg, str) for arg in cmd),
+                f"invalid arguments: {key}")
+    sil = steps["sil"]["command"]
+    require(len(sil) == 4 and PurePosixPath(sil[3]).is_absolute(), "invalid trace directory")
+    root = PurePosixPath(sil[3]).parent
+    style, ros, agent = (steps[key]["command"] for key in ("style", "ros", "agent"))
+    require(len(style) == 5 and style[0] == driver
+            and style[1:4] == ["-B", "scripts/style.py", "--nexus"] and style[4], "wrong style command")
+    require(len(ros) == 6 and ros[:4] == ["bash", "-ec", ROS_CHECK, "ros"] and
+            ros[5] == str(root / "ros"), "wrong ROS command")
+    require(len(agent) == 5 and agent[:3] == ["bash", "scripts/agent_check.sh", str(root / "agent")]
+            and all(PurePosixPath(s).is_absolute() for s in agent[3:]), "wrong agent command")
+    require(steps["host"]["command"] == ["bash", "scripts/build.sh", "host"] and
+            sil == ["bash", "scripts/build.sh", "sil", str(root / "traces")], "wrong software gate")
+    for mode in MODES:
+        for slot in "ab":
+            key = f"{mode}-{slot}"
+            target = root / slot / "build" / mode / ("current" if mode == "local" else "build")
+            require(steps[key]["command"] == ["bash", "scripts/build.sh", mode] and
+                    steps[key + "-qemu"]["command"] == ["bash", "scripts/qemu.sh", str(target)],
+                    f"wrong build or QEMU command: {key}")
 
 
 def check_sil(path, cases, log):
@@ -97,17 +127,17 @@ def validate(evidence, current, records):
             "qualification evidence mismatches the candidate")
     cases = json_file(ROOT / "simulation/scenarios.json")
     pairs = len(cases["cases"]) * (len(cases["cases"]) - 1)
-    logs = {"style": ("scripts/style.py", "PASS style 14.0.6/0.29.2"),
-            "host": ("scripts/build.sh", "PASS FishBot software checks"),
-            "sil": ("scripts/build.sh", f"PASS SIL rejected ordered mismatches {pairs}"),
-            "ros": ("scripts/ros_check.sh", "PASS Humble bridge, diagnostics, simulation and navigation"),
-            "agent": ("scripts/agent_check.sh", "PASS micro-ROS Agent and client")}
+    logs = {"style": "PASS style 14.0.6/0.29.2",
+            "host": "PASS FishBot software checks",
+            "sil": f"PASS SIL rejected ordered mismatches {pairs}",
+            "ros": "PASS Humble bridge, diagnostics, simulation and navigation",
+            "agent": "PASS micro-ROS Agent and client"}
     required = {"ros-packages.tsv", "sil-report.json"}
     for mode in MODES:
         for slot in "ab":
             key = f"{mode}-{slot}"
             required.add(key + ".json")
-            logs[key + "-qemu"] = ("scripts/qemu.sh", "PASS ESP32-S3 QEMU boot, offline disabled")
+            logs[key + "-qemu"] = "PASS ESP32-S3 QEMU boot, offline disabled"
     required.update(k + ".log" for k in logs)
     require(set(hashes) == required and set(steps) == set(logs) |
             {f"{m}-{s}" for m in MODES for s in "ab"}, "incomplete qualification evidence")
@@ -115,6 +145,7 @@ def validate(evidence, current, records):
         path = evidence / name
         require(path.is_file() and not path.is_symlink() and digest(path) == hashes[name],
                 f"evidence drift: {name}")
+    check_commands(steps, records["local"]["driver_python"]["path"])
     identities = set()
     for key, step in steps.items():
         slot = key.split("-")[1] if "-" in key else "a"
@@ -122,12 +153,11 @@ def validate(evidence, current, records):
                 and step["checkout"] == slot and type(step["exit"]) is int and step["exit"] == 0
                 and re.fullmatch("[0-9a-f]{64}", step["sha256"]), f"invalid execution: {key}")
         identities.add(step["id"])
-        cmd = step["command"]
         if key in logs:
-            script, marker = logs[key]
+            marker = logs[key]
             text = (evidence / (key + ".log")).read_text(errors="replace")
-            require(step["sha256"] == hashes[key + ".log"] and marker in text and
-                    any(script in arg for arg in cmd), f"unconfirmed result: {key}")
+            require(step["sha256"] == hashes[key + ".log"] and marker in text,
+                    f"unconfirmed result: {key}")
             if key in ("host", "agent", "ros"):
                 require(text.rstrip().endswith(marker), f"incomplete result: {key}")
             if key == "agent":
@@ -146,23 +176,20 @@ def validate(evidence, current, records):
             if key == "sil":
                 check_sil(evidence / name, cases, text)
                 require("PASS shaft speed 0.012" in text and "PASS sustained load 18" in text and
+                        "PASS loaded reversals" in text and
                         text.rstrip().endswith(f"PASS {name} {hashes[name]}"), "missing low-speed regression")
-            if key in ("host", "sil"):
-                require(cmd[:3] == ["bash", script, key], f"wrong gate: {key}")
             if key.endswith("-qemu"):
                 mode = key.split("-")[0]
                 flash = records[mode]["image"]["flash"]
                 boot = f"PASS verified virtual flash {mode} {flash['sha256']} {flash['segments'][-1]['sha256']}"
-                require(boot in text and text.rstrip().splitlines()[-1].startswith(marker) and
-                        Path(cmd[-1]).parts[-4:] == (slot, "build", mode,
-                                                    "current" if mode == "local" else "build"),
+                require(boot in text and text.rstrip().splitlines()[-1].startswith(marker),
                         f"wrong QEMU input: {key}")
             continue
         mode = key.split("-")[0]
         r = json_file(evidence / (key + ".json"))
         run_record = r.pop("execution")
         actual = sha256((json.dumps(r, indent=2, sort_keys=True) + "\n").encode()).hexdigest()
-        require(cmd == ["bash", "scripts/build.sh", mode] and run_record == dict(step, record=actual)
+        require(run_record == dict(step, record=actual)
                 and r["source"] == current and r["mode"] == mode and not r["incremental"]
                 and r["image"]["mode"] == mode and r["seconds"] > 0 and
                 {k: v for k, v in r.items() if k != "seconds"} ==

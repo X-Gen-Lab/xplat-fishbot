@@ -15,7 +15,8 @@ records = {mode: json_file(BUILD / mode / RECORD) for mode in MODES}
 current = source()
 validate(original, current, records)
 for case in ("missing", "edited", "mode", "commit", "repeated", "failed-log", "skipped", "exit", "id",
-             "sil-substitute", "ros-substitute", "sil-empty", "ros-empty", "child-error"):
+             "sil-substitute", "ros-substitute", "sil-empty", "ros-empty", "child-error",
+             "echo", "backup", "host-args", "ros-args", "agent-args", "sil-root", "style-args", "driver"):
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp) / "receipt"
         shutil.copytree(original, folder)
@@ -30,6 +31,16 @@ for case in ("missing", "edited", "mode", "commit", "repeated", "failed-log", "s
             del data["steps"]["ros"]
         elif case == "exit":
             data["steps"]["sil"]["exit"] = 1
+        elif case == "driver":
+            data["steps"]["style"]["command"][0] = "/test/unrelated/python3"
+        elif case == "echo":
+            data["steps"]["local-b-qemu"]["command"][0] = "echo"
+        elif case == "backup":
+            data["steps"]["microros-a-qemu"]["command"][1] += ".bak"
+        elif case == "sil-root":
+            data["steps"]["sil"]["command"][-1] = "/unrelated/traces"
+        elif case.endswith("-args"):
+            data["steps"][case.split("-")[0]]["command"].append("--help")
         elif case == "id":
             data["steps"]["ros"]["id"] = data["steps"]["host"]["id"]
         else:
@@ -71,4 +82,4 @@ for case in ("missing", "edited", "mode", "commit", "repeated", "failed-log", "s
             print("PASS rejected", case, error)
         else:
             raise AssertionError(case)
-print("PASS original receipt, 14 contradictory imports rejected")
+print("PASS original receipt, 22 contradictory imports rejected")

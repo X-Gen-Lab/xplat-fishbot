@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from firmware import RECORD, digest, output, run, source
 from layout import ROOT, json_file, require
-from package import MODES
+from package import MODES, ROS_CHECK
 
 
 def check(cwd, log, *cmd, env=None):
@@ -44,7 +44,7 @@ def qualify(out, selected):
         steps[log.stem] = check(cwd, log, *cmd, env=env)
 
     if not selected:
-        execute(first, evidence / "style.log", sys.executable, "-B", "scripts/style.py",
+        execute(first, evidence / "style.log", shutil.which("python3"), "-B", "scripts/style.py",
               "--nexus", os.environ["NEXUS"])
         execute(first, evidence / "host.log", "bash", "scripts/build.sh", "host")
         execute(first, evidence / "sil.log", "bash", "scripts/build.sh", "sil", out / "traces")
@@ -71,7 +71,7 @@ def qualify(out, selected):
     if not selected:
         env = {"PATH": "/usr/bin:/bin", "HOME": os.environ["HOME"], "LANG": "C.UTF-8"}
         execute(first, evidence / "ros.log", "bash", "-ec",
-              'if [[ -n "$1" ]]; then source "$1"; fi; exec bash scripts/ros_check.sh "$2"',
+              ROS_CHECK,
               "ros", os.environ.get("FISHBOT_ROS_ENV", ""), out / "ros", env=env)
         execute(first, evidence / "agent.log", "bash", "scripts/agent_check.sh", out / "agent",
               Path(os.environ["FISHBOT_AGENT_PREFIX"]).resolve(), Path(os.environ["CACHE"]).resolve())
