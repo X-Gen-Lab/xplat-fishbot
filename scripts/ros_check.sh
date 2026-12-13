@@ -44,9 +44,6 @@ for suite in virtual ros navigation; do
         exit 1
     fi
 done
-if ! grep -Eq 'virtual_slam-[0-9]+.*process has finished cleanly' navigation.log; then
-    echo "Missing clean SLAM exit" >&2
-    exit 1
-fi
+python3 -B "$root/scripts/ros_processes.py" virtual.log ros.log navigation.log
 echo "PASS ros-packages.tsv $(sha256sum ros-packages.tsv | cut -d' ' -f1)"
 echo "PASS Humble bridge, diagnostics, simulation and navigation"

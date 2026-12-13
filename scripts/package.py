@@ -14,6 +14,7 @@ import tempfile
 from firmware import BUILD, RECORD, digest, output, run, source
 from image_check import verify
 from layout import BOARD, ROOT, json_file, require
+from ros_processes import check_processes
 
 MODES = ("local", "microros")
 
@@ -169,10 +170,7 @@ def validate(evidence, current, records):
                         f"PASS {name} {hashes[name]}" in text.splitlines(), f"unbound output: {name}")
             if key == "ros":
                 check_ros(evidence / name, text)
-                require("process has died" not in text and "Traceback (most recent call last)" not in text,
-                        "failed ROS child")
-                require(re.search(r"virtual_slam-[0-9]+.*process has finished cleanly", text),
-                        "missing clean SLAM exit")
+                check_processes(text)
                 require("PASS DDS signed pivot" in text and "PASS Nav2 NavigateToPose" in text,
                         "missing DDS or navigation result")
             if key == "sil":

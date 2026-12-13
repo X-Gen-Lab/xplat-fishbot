@@ -48,11 +48,15 @@ ros2 launch fishbot_bringup robot.launch.py mode:=simulation stack:=navigation
 `FASTRTPS_DEFAULT_PROFILES_FILE="$(ros2 pkg prefix --share fishbot_bringup)/config/virtual_dds.xml"`
 并导出该变量。资格测试使用独立进程自动设置，实物终端应独立启动。
 
-虚拟建图与导航都使用本机 Humble 的异步 SLAM Toolbox 库。进程
-`virtual_slam` 只负责启动和退出。收到 SIGINT 或 SIGTERM 后，它让当前回调返回，
-断开 TF 监听与激光过滤器，关闭 ROS 上下文并等待地图和变换发布线程结束。
+虚拟底盘和建图进程共用[单线程执行器](../ros2/src/fishbot_bringup/virtual_executor.h)。
+SIGINT 和 SIGTERM 只设置停止标记。主线程等当前回调结束并移除节点，再关闭 ROS
+上下文。这样，底盘的状态、关节和激光发布不会跨过上下文的有效期。
+
+虚拟建图与导航使用本机 Humble 的异步 SLAM Toolbox 库。`virtual_slam`
+在关闭上下文前断开 TF 监听与激光过滤器，关闭后等待地图和变换发布线程结束。
 该顺序依赖 Humble 2.6.10 的接口与线程所有权，升级前要重验。实物入口保持
-系统的建图启动文件。导航验收同时检查动作、里程、禁能反馈和建图进程的正常退出。
+系统的建图启动文件。验收检查动作、里程、禁能反馈，并按进程名和进程号逐个
+核对启动和正常退出。完整测试应包含三次底盘仿真和一次虚拟建图。
 
 仿真图拒绝实物参数、默认域及非本机传输。实物建图与导航拒绝仓内参考模型。
 `calibrated` 仅声明主机外参的来源，不能授权电机。当前固件拒绝驱动。不要在

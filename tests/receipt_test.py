@@ -16,7 +16,7 @@ current = source()
 validate(original, current, records)
 for case in ("missing", "edited", "mode", "commit", "repeated", "failed-log", "skipped", "exit", "id",
              "sil-substitute", "ros-substitute", "sil-empty", "ros-empty", "child-error", "slam-exit",
-             "echo", "backup", "host-args", "ros-args", "agent-args", "sil-root", "style-args", "driver"):
+             "sim-exit", "sim-pid", "echo", "backup", "host-args", "ros-args", "agent-args", "sil-root", "style-args", "driver"):
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp) / "receipt"
         shutil.copytree(original, folder)
@@ -62,10 +62,13 @@ for case in ("missing", "edited", "mode", "commit", "repeated", "failed-log", "s
                 path = folder / "ros.log"
                 path.write_text("[ERROR] [bridge]: process has died [exit code 1]\n" + path.read_text())
                 data["steps"]["ros"]["sha256"] = digest(path)
-            elif case == "slam-exit":
+            elif case in {"slam-exit", "sim-exit", "sim-pid"}:
                 path = folder / "ros.log"
-                path.write_text("".join(line for line in path.read_text().splitlines(keepends=True)
-                                        if not ("virtual_slam-" in line and "finished cleanly" in line)))
+                text = path.read_text()
+                node = "virtual_slam-" if case == "slam-exit" else "simulator-"
+                line = next(row for row in text.splitlines() if node in row and "finished cleanly" in row)
+                replacement = line.split("[pid ")[0] + "[pid 0]" if case == "sim-pid" else ""
+                path.write_text(text.replace(line, replacement, 1))
                 data["steps"]["ros"]["sha256"] = digest(path)
             elif case == "failed-log":
                 path = folder / "ros.log"
@@ -87,4 +90,4 @@ for case in ("missing", "edited", "mode", "commit", "repeated", "failed-log", "s
             print("PASS rejected", case, error)
         else:
             raise AssertionError(case)
-print("PASS original receipt, 23 contradictory imports rejected")
+print("PASS original receipt, 25 contradictory imports rejected")

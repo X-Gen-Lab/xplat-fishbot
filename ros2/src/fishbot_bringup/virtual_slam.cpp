@@ -7,22 +7,10 @@
  * \copyright       See repository notices for applicable terms.
  */
 
-#include <atomic>
-#include <chrono>
-#include <csignal>
-#include <memory>
-#include <rclcpp/rclcpp.hpp>
+#include "virtual_executor.h"
 #include <slam_toolbox/slam_toolbox_async.hpp>
 
 namespace {
-static_assert(std::atomic<bool>::is_always_lock_free);
-std::atomic<bool> s_stopping{false};
-
-/** \brief           Defer shutdown to the executor thread. */
-void stop(int) {
-    s_stopping = true;
-}
-
 /** \brief           Own the lifetime of the mapper's independent TF input. */
 class VirtualMapper final : public slam_toolbox::AsynchronousSlamToolbox {
   public:
@@ -46,17 +34,10 @@ class VirtualMapper final : public slam_toolbox::AsynchronousSlamToolbox {
 
 /** \brief           Host the installed Humble asynchronous mapper. */
 int main(int argc, char** argv) {
-    std::signal(SIGINT, stop);
-    std::signal(SIGTERM, stop);
-    rclcpp::init(argc, argv, rclcpp::InitOptions(),
-                 rclcpp::SignalHandlerOptions::None);
+    fishbot::init_virtual(argc, argv);
     auto node = std::make_shared<VirtualMapper>(rclcpp::NodeOptions());
     node->configure();
-    rclcpp::executors::SingleThreadedExecutor executor;
-    executor.add_node(node);
-    while (!s_stopping && rclcpp::ok())
-        executor.spin_once(std::chrono::milliseconds(10));
-    executor.remove_node(node);
+    fishbot::spin_virtual(node);
     node->disconnect();
     /* The mapper joins its workers after rclcpp::ok() becomes false. */
     rclcpp::shutdown();

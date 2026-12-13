@@ -8,6 +8,7 @@
  */
 
 #include "plant.h"
+#include "virtual_executor.h"
 #include "virtual_time.h"
 #include <algorithm>
 #include <chrono>
@@ -16,7 +17,6 @@
 #include <fishbot_interfaces/msg/drive_command.hpp>
 #include <fishbot_interfaces/msg/feedback.hpp>
 #include <fishbot_interfaces/msg/permit.hpp>
-#include <rclcpp/rclcpp.hpp>
 #include <rosgraph_msgs/msg/clock.hpp>
 #include <sensor_msgs/msg/joint_state.hpp>
 #include <sensor_msgs/msg/laser_scan.hpp>
@@ -235,8 +235,8 @@ int main(int argc, char** argv) {
     if (!local || std::string(local) != "1" || !domain ||
         std::atoi(domain) <= 0 || std::atoi(domain) > 101)
         return 2;
-    rclcpp::init(argc, argv);
-    rclcpp::spin(std::make_shared<Simulator>());
+    fishbot::init_virtual(argc, argv);
+    fishbot::spin_virtual(std::make_shared<Simulator>());
     rclcpp::shutdown();
     return 0;
 }
