@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#f1f5f5">
+<title>FishBot · 移动控制台</title>
+<link rel="icon" href="data:,">
+<style>/*CSS*/</style>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" class="defs">
+<symbol id="devices" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7 14h1m3 0h1m5-5v6M8 2v3m8-3v3M8 19v3m8-3v3"/></symbol>
+<symbol id="control" viewBox="0 0 24 24"><path d="M6 6h12q2.3 0 3 4l1 7q0 4-3 2l-4-4H9l-4 4q-3 2-3-2l1-7q.7-4 3-4Z"/><path d="M6 10.5h4m-2-2v4m7-1h.1m2.9-2h.1"/></symbol>
+<symbol id="monitor" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M2 12h5l3-5 4 10 3-5h5"/></symbol>
+<symbol id="navigation" viewBox="0 0 24 24"><path d="m3 11 18-8-8 18-2-8Z"/></symbol>
+<symbol id="settings" viewBox="0 0 24 24"><path d="M3 6h5m4 0h9M3 18h5m4 0h9M3 12h10m4 0h4"/><circle cx="10" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="10" cy="18" r="2"/></symbol>
+<symbol id="moon" viewBox="0 0 24 24"><path d="M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z"/></symbol>
+<symbol id="sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"/></symbol>
+<symbol id="signal" viewBox="0 0 24 24"><path stroke-width="3" d="M4 19v-2m5 2v-6m5 6V9m5 10V5"/></symbol>
+<symbol id="rotate" viewBox="0 0 24 24"><path d="M4 4v6h6M4 10a8 8 0 1 1 2 8"/></symbol>
+<symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 1 1 8 0v3m-4 5v2"/></symbol>
+<symbol id="stop" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><rect x="8" y="8" width="8" height="8" fill="currentColor" stroke="none" rx="1.5"/></symbol>
+<symbol id="car" viewBox="0 0 180 174">
+<g stroke="currentColor" stroke-width="1.6" stroke-linejoin="round">
+<path d="M90 3l-6 7h12Z" fill="var(--accent)" stroke="none"/>
+<path d="M32 47h116M32 128h116" stroke-width="8" opacity=".65"/>
+<path d="M57 18h66l10 11v116l-10 11H57l-10-11V29Z" fill="var(--paper)"/>
+<path d="M58 29h64v116H58Z" fill="var(--soft)" stroke="var(--line)"/>
+<g fill="var(--accent)" stroke="none"><rect x="69" y="15" width="16" height="7" rx="2"/><rect x="95" y="15" width="16" height="7" rx="2"/></g>
+<path d="M66 53h48v66H66Z" fill="var(--paper)"/>
+<circle cx="90" cy="86" r="15" fill="var(--accent)" stroke="none"/>
+<path d="m84 89 6-7 6 7" stroke="var(--button-text)" fill="none" stroke-width="3"/>
+<path d="M72 61h14m-14 50h36m-35 21h34" stroke="var(--muted)"/>
+<g fill="currentColor"><circle cx="55" cy="27" r="2"/><circle cx="125" cy="27" r="2"/><circle cx="55" cy="147" r="2"/><circle cx="125" cy="147" r="2"/></g>
+</g>
+</symbol>
+<symbol id="wheel" viewBox="0 0 25 56"><rect x="1" y="1" width="23" height="54" rx="6" fill="currentColor"/>
+<path d="m5 11 15-4M5 20l15-4M5 29l15-4M5 38l15-4M5 47l15-4" fill="none" stroke="var(--paper)" stroke-width="2" opacity=".5"/></symbol>
+</svg>
+<header><div class="top">
+<div class="brand"><svg viewBox="0 0 36 32" aria-hidden="true"><path fill="currentColor" d="M2 5 14 13Q23 0 35 16 23 32 14 19L2 27l3-11Z"/><circle cx="26" cy="15" r="2.5" fill="var(--paper)"/></svg>FishBot</div>
+<nav aria-label="工作区">
+<button data-page="device"><svg><use href="#devices"/></svg>设备</button>
+<button data-page="drive" aria-current="page"><svg><use href="#control"/></svg>控制</button>
+<button data-page="readings"><svg><use href="#monitor"/></svg>监测</button>
+<button data-page="nav"><svg><use href="#navigation"/></svg>导航</button>
+<button data-page="options"><svg><use href="#settings"/></svg>设置</button>
+</nav>
+<div class="tools"><button id="connection"><i class="dot"></i><span id="online">连接中</span></button>
+<button id="theme" aria-label="切换明暗主题"><svg><use href="#moon"/></svg></button></div>
+</div></header>
+<main>
+<div class="strip">
+<div class="identity"><b id="name">FishBot</b><span id="mode">—</span></div>
+<div class="signal"><svg><use href="#signal"/></svg><span id="rtt">— ms</span></div>
+<b id="state">—</b>
+</div>
+<div id="observe" class="note" hidden><strong>OBSERVE ONLY</strong> Hardware not commissioned · Motion prohibited</div>
+<div id="fault" role="alert" class="note danger" hidden></div>
+<div id="message" class="note" role="status" hidden></div>
+<section id="drive" aria-label="手动控制">
+<div class="deck">
+<div class="pad">
+<div class="switches">
+<div class="segment" role="group" aria-label="摇杆模式"><button data-model="diff" aria-pressed="true">差速</button><button data-model="omni" aria-pressed="false">麦轮</button></div>
+<div class="segment" role="group" aria-label="速度档位"><button data-ratio="0.3" aria-pressed="true">低速</button><button data-ratio="0.6" aria-pressed="false">标准</button><button data-ratio="1" aria-pressed="false">高速</button></div>
+</div>
+<div class="control-zone">
+<div id="stick" class="stick" role="group" aria-label="平移与转向摇杆" aria-disabled="true">
+<div class="ticks"></div><div class="axes"></div>
+<span class="direction north">前</span><span class="direction south">后</span><span class="direction west">左</span><span class="direction east">右</span>
+<div id="knob"><span></span></div>
+</div>
+<div class="yaw-wrap"><svg><use href="#rotate"/></svg>
+<div id="turn" role="group" aria-label="独立旋转摇杆" aria-disabled="true"><i id="turn-knob"></i></div>
+<svg class="mirror"><use href="#rotate"/></svg></div>
+</div>
+</div>
+<div class="tele">
+<div class="section-title"><h2>底盘反馈</h2><span class="unit" id="cycle"></span></div>
+<div class="schematic">
+<div class="side"><span>FL <b id="fl">—</b></span><span>RL <b id="rl">—</b></span></div>
+<svg id="chassis" viewBox="0 0 180 174" aria-label="四轮底盘俯视图" role="img">
+<use href="#car" width="180" height="174"/>
+<use href="#wheel" x="14" y="19" width="25" height="56"/><use href="#wheel" x="141" y="19" width="25" height="56"/>
+<use href="#wheel" x="14" y="100" width="25" height="56"/><use href="#wheel" x="141" y="100" width="25" height="56"/>
+</svg>
+<div class="side"><span>FR <b id="fr">—</b></span><span>RR <b id="rr">—</b></span></div>
+</div>
+<div class="velocity">
+<div><span></span><span>Vx <small>m/s</small></span><span>Vy <small>m/s</small></span><span>ω <small>rad/s</small></span></div>
+<div id="intent"><span>目标</span><b>—</b><b>—</b><b>—</b></div>
+<div id="actual"><span>反馈</span><b>—</b><b>—</b><b>—</b></div>
+</div>
+<div class="ownership"><span id="owner">控制权未知</span><span id="disabled">关断状态未知</span></div>
+</div>
+</div>
+<div class="action">
+<div class="hint"><svg><use href="#lock"/></svg><span id="guidance">等待设备反馈</span></div>
+<button class="primary" id="claim" disabled>申请控制权</button>
+<button class="stop" id="stop-button" disabled><svg><use href="#stop"/></svg>软件停止</button>
+</div>
+</section>
+
+<section id="device" hidden>
+<div class="title"><h1>设备</h1><button id="connect">断开连接</button></div>
+<div class="split">
+<div class="panel"><h2>当前连接</h2><dl id="device-info"></dl></div>
+<div class="panel"><h2>能力与权限</h2><dl id="capabilities"></dl>
+<form id="pair" hidden><label>设备配对密钥<input id="key" autocomplete="off" required type="password" maxlength="64"></label><button class="primary">认证</button></form>
+<p id="auth-hint"></p></div>
+</div>
+</section>
+
+<section id="readings" hidden>
+<div class="title"><h1>实时监测</h1><span id="age"></span></div>
+<div class="panel">
+<div class="section-title"><h2>轮缘速度 <small>m/s</small></h2><span class="key"><i></i>目标<i></i>实测</span></div>
+<div class="plots"></div></div>
+<div class="split">
+<div class="panel"><h2>车体与里程</h2><div id="top-view"></div><dl id="motion"></dl></div>
+<div class="panel"><h2>传感器</h2><dl id="sensors"></dl></div>
+<div class="panel"><h2>控制周期</h2><dl id="timing"></dl></div>
+<div class="panel"><h2>状态与关断</h2><dl id="safety"></dl></div>
+</div>
+</section>
+
+<section id="nav" hidden>
+<div class="title"><h1>导航</h1><span id="nav-status">—</span></div>
+<div class="panel empty" id="nav-none"><svg><use href="#navigation"/></svg><h2>地图服务不可用</h2><p>请通过 ROS 2 网关连接支持定位与导航的机器人。</p></div>
+<div class="split" id="nav-work" hidden>
+<div class="panel map"><canvas id="map" aria-label="导航地图"></canvas><p id="map-info"></p></div>
+<div class="panel"><h2>导航目标</h2><dl id="nav-info"></dl>
+<label>目标朝向 <small>°</small><input id="heading" required type="number" step="1" min="-180" max="180" value="0"></label>
+<div class="actions"><button class="primary" id="goal" disabled>申请控制权</button><button id="cancel" disabled>取消导航</button></div>
+<button class="stop" id="nav-stop" disabled>软件停止</button>
+<button id="manual">切换至手动控制</button>
+<p>切换至手动控制将撤销当前租约。等待停车与关断反馈后，需重新申请控制权和运动许可。</p>
+</div>
+</div>
+</section>
+
+<section id="options" hidden>
+<div class="title"><h1>设置</h1><button id="export">导出诊断</button></div>
+<div class="split">
+<div class="panel"><h2>无线网络</h2><p id="config-hint"></p>
+<form id="wifi" hidden>
+<label>连接方式<select id="network"><option value="sta">加入局域网 · STA</option><option value="ap">设备热点 · SoftAP</option></select></label>
+<label>网络名称<input id="ssid" required maxlength="31" autocomplete="off"></label>
+<label>网络密码<input id="password" required type="password" autocomplete="new-password" minlength="8" maxlength="63"></label>
+<button id="save" class="primary" disabled>保存并重启网络</button>
+</form></div>
+<div class="panel"><h2>产品参数 <small>只读</small></h2><dl id="product"></dl>
+<label>主题<select id="appearance"><option value="auto">跟随系统</option><option value="light">浅色</option><option value="dark">深色</option></select></label></div>
+<div class="panel"><h2>通信诊断</h2><dl id="diagnostics"></dl></div>
+<div class="panel"><h2>操作边界</h2>
+<p>连接不代表获得控制权。只有底盘确认运动许可后，摇杆才会生效。松手、切页或失焦都会撤销当前请求。失联后须重新申请。</p>
+<p>软件停止依赖通信和控制器响应，不能替代物理急停。关断确认仅表示驱动软件返回成功。锁存故障不能从此页面解除。</p>
+<p>未签收硬件仅可观测。测量缺失、过期或未标定时显示「—」。</p></div>
+</div>
+<div class="panel"><h2>近期事件</h2><ol id="events"></ol></div>
+</section>
+</main>
+<script>/*APP*/</script>
+</body>
+</html>

@@ -1,0 +1,125 @@
+export type Vector = [number, number, number];
+export type Point = [number, number];
+export interface Info {
+    name: string;
+    firmware: string;
+    mode: 'host' | 'mobile' | 'hybrid' | 'ros';
+    network: string;
+    commissioned: boolean;
+    motion: boolean;
+    auth_required: boolean;
+    authenticated: boolean;
+    navigation: boolean;
+    configurable: boolean;
+    mecanum: boolean;
+    config_version: number;
+    linear: number;
+    yaw: number;
+}
+
+export interface Feedback {
+    state: 'BOOT' | 'IDLE' | 'ARMED' | 'RUN' | 'STOP' | 'FAULT';
+    reason: number;
+    fresh: boolean;
+    commissioned: boolean;
+    disabled: boolean;
+    stationary: boolean;
+    owner: string;
+    mine: boolean;
+    lease: number;
+    ready: boolean;
+    arm_epoch: number;
+    last_seq: number;
+    sample_us: number;
+    cycle: number;
+    worst_us: number;
+    missed: number;
+    timing_faults: number;
+    off_failures: number;
+    off_failed: boolean;
+    failed_wheel: number;
+    faults: number;
+    write_mask: number;
+    target: number[] | null;
+    wheel: number[] | null;
+    duty: number[] | null;
+    counts: number[] | null;
+    twist: Vector | null;
+    pose: Vector | null;
+    gyro: Vector | null;
+    accel: Vector | null;
+    range_m: number | null;
+    battery_v: number | null;
+    imu_us: number;
+    sonar_us: number;
+    heap: number | null;
+    largest: number | null;
+    stack: number | null;
+}
+
+export interface Grid {
+    width: number;
+    height: number;
+    resolution: number;
+    origin: Vector;
+    data: number[];
+}
+export interface Navigation {
+    status: string;
+    pose: Vector | null;
+    path: Point[];
+    remaining_m: number | null;
+    map?: Grid | null;
+}
+
+// The pointer is expressed in normalized screen coordinates, right and down positive.
+export function response(x: number, y: number): Point {
+    const r = Math.hypot(x, y);
+    if (!Number.isFinite(r) || r <= 0.10) return [0, 0];
+    const gain = ((Math.min(r, 1) - 0.10) / 0.90) ** 1.6;
+    return [x / r * gain, y / r * gain];
+}
+
+export function velocity(stick: Point, turn: number | null, mecanum: boolean,
+                         ratio: number, linear: number, yaw: number): Vector {
+    const [x, y] = response(...stick);
+    const rotation = turn === null ? (mecanum ? 0 : x) : response(turn, 0)[0];
+    // Truncate towards zero so decimal conversion never grows the radial limit.
+    const fixed = (n: number) => Math.trunc(n * 1000000) / 1000000 || 0;
+    return [fixed(-y * linear * ratio), mecanum ? fixed(-x * linear * ratio) : 0,
+            fixed(-rotation * yaw * ratio)];
+}
+
+export function safeNumber(value: unknown): value is number {
+    return Number.isSafeInteger(value) && (value as number) > 0;
+}
+
+export function validGrid(g: Grid): boolean {
+    return safeNumber(g.width) && safeNumber(g.height)
+        && g.width * g.height <= 512 * 512 && g.width <= 2048 && g.height <= 2048
+        && Number.isFinite(g.resolution) && g.resolution > 0
+        && Array.isArray(g.origin) && g.origin.length === 3 && g.origin.every(Number.isFinite)
+        && Array.isArray(g.data) && g.data.length === g.width * g.height
+        && g.data.every(n => Number.isInteger(n) && n >= -1 && n <= 100);
+}
+
+// Map coordinate conversion includes the map origin's yaw and inverted screen Y.
+export function toMap(g: Grid, u: number, v: number): Point {
+    const x = u * g.width * g.resolution, y = (1 - v) * g.height * g.resolution;
+    const [ox, oy, a] = g.origin;
+    return [ox + x * Math.cos(a) - y * Math.sin(a), oy + x * Math.sin(a) + y * Math.cos(a)];
+}
+
+export function toPixel(g: Grid, x: number, y: number): Point {
+    const [ox, oy, a] = g.origin;
+    return [((x - ox) * Math.cos(a) + (y - oy) * Math.sin(a)) / g.resolution,
+            g.height - ((y - oy) * Math.cos(a) - (x - ox) * Math.sin(a)) / g.resolution];
+}
+
+export function stamp(session: number, lease: number, epoch: number,
+                      frame: Feedback | null): boolean {
+    return !!(safeNumber(session) && safeNumber(lease) && safeNumber(epoch)
+        && frame?.mine === true && frame.lease === lease && frame.arm_epoch === epoch
+        && frame.fresh === true && frame.commissioned === true && !frame.faults
+        && (frame.state === 'ARMED' || frame.state === 'RUN'));
+}

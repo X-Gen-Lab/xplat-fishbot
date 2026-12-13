@@ -1,0 +1,265 @@
+import {Robot} from './client.ts';
+import {Chart, disable, el, monitor, num, reasons, record, rows, text, wheels} from './display.ts';
+import {velocity} from './model.ts';
+import type {Point, Vector} from './model.ts';
+
+const chart = new Chart();
+const bot = new Robot(render, clearPointers, record, n => chart.receive(n));
+const pageButtons = document.querySelectorAll<HTMLButtonElement>('[data-page]');
+const speedButtons = document.querySelectorAll<HTMLButtonElement>('[data-ratio]');
+const modelButtons = document.querySelectorAll<HTMLButtonElement>('[data-model]');
+const field = (name:string) => el<HTMLInputElement>(name);
+const theme = matchMedia('(prefers-color-scheme: dark)');
+let page = 'drive';
+let ratio = .3, omni = false;
+let stick: Point = [0,0], turn: number | null = null;
+const pointers = new Map<string,number>();
+
+function clearPointers() {
+    pointers.clear();
+    stick = [0,0]; turn = null;
+    el('knob').style.transform = el('turn-knob').style.transform = '';
+}
+
+for (const key of ['stick', 'turn']) {
+    const pad = el(key);
+    const move = (event: PointerEvent) => {
+        if (pointers.get(key) !== event.pointerId || !bot.enabled || !bot.info) return;
+        const rect = pad.getBoundingClientRect();
+        const x = 2 * (event.clientX - rect.left) / rect.width - 1;
+        const y = 2 * (event.clientY - rect.top) / rect.height - 1;
+        if (key === 'stick') {
+            const d = Math.max(1, Math.hypot(x,y));
+            stick = [x/d, y/d];
+            el('knob').style.transform = 'translate('+stick[0]*110+'%,'+stick[1]*110+'%)';
+        } else {
+            turn = Math.min(1, Math.max(-1,x));
+            el('turn-knob').style.transform = 'translateX('+turn*(rect.width/2-24)+'px)';
+        }
+        bot.move(velocity(stick,turn,omni,ratio,bot.info.linear,bot.info.yaw));
+        showVelocity('intent', bot.intent);
+    };
+    const end = (event:PointerEvent) => {
+        if (pointers.get(key) === event.pointerId) bot.release();
+    };
+    pad.onpointerdown = e => {
+        if (page !== 'drive' || !bot.enabled || e.button !== 0 || pointers.has(key)) return;
+        e.preventDefault();
+        try { pad.setPointerCapture(e.pointerId); }
+        catch { bot.release(); return; }
+        pointers.set(key,e.pointerId);
+        move(e);
+    };
+    pad.onpointermove = move;
+    pad.onpointerup = pad.onpointercancel = pad.onlostpointercapture = end;
+    pad.oncontextmenu = e => e.preventDefault();
+}
+
+function openPage(next:string) {
+    if (page === next) return;
+    bot.release();
+    chart.goal = null;
+    page = next;
+    for (const b of pageButtons) {
+        const selected = b.dataset.page === next;
+        el(b.dataset.page!).hidden = !selected;
+        if (selected) b.setAttribute('aria-current','page');
+        else b.removeAttribute('aria-current');
+    }
+    field('password').value = field('key').value = '';
+    window.scrollTo(0,0);
+    render();
+}
+for (const b of pageButtons) b.onclick = () => openPage(b.dataset.page!);
+for (const b of speedButtons) b.onclick = () => { ratio = Number(b.dataset.ratio); render(); };
+for (const b of modelButtons) b.onclick = () => { omni = b.dataset.model === 'omni'; render(); };
+el('connection').onclick = () => openPage('device');
+el('connect').onclick = () => {
+    if (bot.connected) {
+        bot.release();
+        bot.close();
+    } else bot.connect();
+};
+el('claim').onclick = () => {
+    if (!bot.connected || !bot.authorized) openPage('device');
+    else if (bot.canArm) bot.arm();
+    else if (bot.lease) bot.release();
+    else bot.claim();
+};
+for (const id of ['stop-button','nav-stop']) {
+    // Stop on contact even if another pointer is still holding a joystick.
+    el(id).onpointerdown = e => {
+        if (e.button === 0) bot.release(true);
+    };
+    el(id).onclick = e => { if (!e.detail) bot.release(true); };
+}
+el('manual').onclick = () => openPage('drive');
+el('cancel').onclick = () => bot.release();
+el('map').onclick = e => {
+    if (!bot.navigating && !bot.waiting('NAV_GOAL')) chart.select(e);
+    render();
+};
+el('goal').onclick = () => {
+    if (!bot.lease) bot.claim();
+    else if (chart.available && chart.goal && field('heading').reportValidity()
+        && Number.isFinite(field('heading').valueAsNumber)) {
+        bot.goal(...chart.goal,field('heading').valueAsNumber * Math.PI / 180);
+    }
+};
+function supported(s:string) {
+    return /^[ -~]+$/.test(s) && !s.includes('"') && !s.includes(String.fromCharCode(92));
+}
+el('pair').onsubmit = e => {
+    e.preventDefault();
+    const key = field('key').value;
+    field('key').value = '';
+    if (!supported(key) || key.length < 16) bot.warn('请输入 16 到 64 位有效配对密钥');
+    else bot.auth(key);
+};
+field('network').onchange = () => {
+    const ap = field('network').value === 'ap';
+    field('ssid').value = ap ? bot.info?.name || '' : '';
+    field('ssid').readOnly = ap;
+    field('password').value = '';
+};
+el('wifi').onsubmit = e => {
+    e.preventDefault();
+    const ssid = field('ssid').value, key = field('password').value;
+    field('password').value = '';
+    if (!supported(key) || !supported(ssid))
+        bot.warn('网络名称与密码仅支持可打印 ASCII，不含反斜线和双引号');
+    else bot.configure(field('network').value,ssid,key);
+};
+el('export').onclick = () => {
+    const {info,feedback,rtt,events,rejected} = bot;
+    const diagnostics = {device:info && {name:info.name,firmware:info.firmware,mode:info.mode},
+        feedback:feedback && {...feedback,session:undefined,lease:undefined,ticket:undefined,
+                               fresh:bot.live, age_ms:Math.round(bot.age)},
+        rtt,rejected,events,at:new Date().toISOString()};
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(diagnostics,null,2)],{type:'application/json'}));
+    a.download = 'fishbot-diagnostics.json';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href),10000);
+};
+function appearance(value:string) {
+    const dark = value === 'dark' || value === 'auto' && theme.matches;
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    field('appearance').value = value;
+    el('theme').querySelector('use')!.setAttribute('href',dark ? '#sun' : '#moon');
+    document.querySelector('meta[name="theme-color"]')!.setAttribute('content',dark ? '#0f1d23' : '#eef3f4');
+    try { localStorage.setItem('fishbot.theme',value); } catch { /* private browsing */ }
+}
+el('theme').onclick = () => appearance(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+field('appearance').onchange = () => appearance(field('appearance').value);
+theme.onchange = () => appearance(field('appearance').value);
+let preferred = 'auto';
+try { preferred = localStorage.getItem('fishbot.theme') || preferred; } catch { /* optional */ }
+appearance(preferred);
+
+function showVelocity(id:string, v?: Vector | null) {
+    el(id).querySelectorAll('b').forEach((b,i) => {
+        const next = num(v?.[i]);
+        if (b.textContent !== next) b.textContent = next;
+    });
+}
+function render() {
+    const {info:d, frame:f, lease, enabled, authorized, connected} = bot;
+    const mode = d && ({host:'虚拟底盘',mobile:'Wi-Fi',hybrid:'混合模式',ros:'ROS 2'})[d.mode];
+    if (!d?.mecanum) omni = false;
+    if (!d) field('password').value = field('key').value = '';
+    const observe = !!d && (!d.commissioned || f?.commissioned === false);
+    el('connection').classList.toggle('live',bot.live);
+    text('online', bot.linking ? '连接中' : !connected ? '未连接' : bot.live ? '已连接' : '等待反馈');
+    text('name',d?.name || 'FishBot');
+    text('mode',mode);
+    text('rtt',bot.rtt == null || !bot.live ? '— ms' : bot.rtt + ' ms');
+    text('state',f?.state || (d ? 'STALE' : '—'));
+    el('state').className = f?.faults ? 'fault' : bot.live ? 'active' : '';
+    el('observe').hidden = !observe;
+    el('message').hidden = !bot.message;
+    text('message',bot.message);
+    const failed = bot.feedback?.faults;
+    el('fault').hidden = !failed;
+    if (failed) text('fault','锁存故障 · ' + (reasons[bot.feedback!.reason] || bot.feedback!.reason)
+        + ' · ' + (f?.disabled ? '软件关断已确认' : '关断未确认'));
+    disable('stop-button',!authorized);
+    disable('nav-stop',!authorized);
+
+    if (page === 'drive') {
+        for (const b of speedButtons) {
+            b.disabled = !!lease;
+            b.setAttribute('aria-pressed',String(ratio === Number(b.dataset.ratio)));
+        }
+        for (const b of modelButtons) {
+            b.disabled = !!lease || (b.dataset.model === 'omni' && !d?.mecanum);
+            b.setAttribute('aria-pressed',String(omni === (b.dataset.model === 'omni')));
+        }
+        for (const key of ['turn','stick']) el(key).setAttribute('aria-disabled',String(!enabled));
+        text('cycle', f && '轮速 m/s · #' + f.cycle);
+        wheels(f);
+        showVelocity('intent',f && !observe && (enabled || f.owner === 'NONE') ? bot.intent : null);
+        showVelocity('actual',f?.twist);
+        const owner = f ? (f.mine ? '本机持有控制权' : f.owner === 'NONE' ? '控制权空闲' : '控制方 '+f.owner) : '控制权未知';
+        text('owner',owner);
+        text('disabled',!f ? '关断状态未知' : f.disabled ? '软件关断已确认' : '软件关断未确认');
+        const waiting = bot.waiting('ARM') || bot.waiting('CLAIM_CONTROL') || bot.waiting('RELEASE')
+            || (!!lease && !bot.canArm && !enabled);
+        const needsAuth = d && !authorized && !observe;
+        text('claim',!connected ? '连接设备' : needsAuth ? '前往认证' : observe ? '仅可观测' :
+            waiting ? '等待确认' : bot.canArm ? '申请运动许可' : lease ? '释放控制权' : '申请控制权');
+        disable('claim',connected && !needsAuth && (waiting || !lease && !bot.canClaim));
+        text('guidance', !f ? '等待有效反馈' : observe ? '硬件未签收，禁止运动' :
+            enabled ? '松手即撤销许可 · 软件停止不能替代急停' :
+            f.faults ? '故障锁存，禁止远程解除' : f.mine ? '等待底盘确认后再推摇杆' :
+            f.owner !== 'NONE' ? '控制权已占用' : !f.stationary ? '等待静止与关断确认' :
+            '先申请控制权，再申请运动许可');
+    } else if (page === 'device') {
+        text('connect',connected ? '断开连接' : '重新连接');
+        rows('device-info',{'设备名称':d?.name,'地址':location.host,'运行模式':mode,
+            '网络':d?.network,'版本':d?.firmware,'移动协议':d && 'v1',
+            '通道':d && (location.protocol === 'https:' ? 'WSS' : 'WS · 隔离开发')});
+        rows('capabilities',{'控制方式':d && (d.mecanum ? '差速映射、麦轮' : '差速'),
+            '地图服务':d && (d.navigation ? '支持' : '不支持'),
+            '软件验证':'未取得放行结论',
+            '硬件签收':d && (d.mode === 'host' ? '虚拟对象 · 实物未验证' : d.commissioned ? '端侧已签收' : '未签收'),
+            '认证':d && (authorized ? d.auth_required ? '已认证' : '本地仿真' : '未认证')});
+        el('pair').hidden = !d || authorized || !bot.secure;
+        text('auth-hint', d && !authorized && !bot.secure ? '请使用已建立信任的 HTTPS 页面进行认证。' :
+            '连接与认证不会自动获得运动许可。');
+    } else if (page === 'readings') {
+        wheels(f);
+        monitor(f,bot.age,bot.rtt,d?.linear || 0);
+    } else if (page === 'nav') {
+        el('nav-none').hidden = !!d?.navigation;
+        el('nav-work').hidden = !d?.navigation;
+        if (d?.navigation) {
+            chart.paint();
+            text('goal',lease ? '提交目标' : '申请控制权');
+            disable('goal',!chart.available || (!lease ? !bot.canClaim : !chart.goal || !bot.canArm));
+            disable('cancel',!lease || bot.waiting('NAV_CANCEL'));
+        } else text('nav-status','不可用');
+    } else if (page === 'options') {
+        rows('product',{'名称':d?.name,'固件':d?.firmware,'网络模式':d?.network,
+            '配置版本':d?.config_version, '平移上限 m/s':d?.linear,'偏航上限 rad/s':d?.yaw});
+        const quality = !f || bot.rtt == null ? '无有效样本'
+            : bot.rtt < 50 ? '良好' : bot.rtt < 100 ? '延迟偏高' : '接近命令期限';
+        rows('diagnostics',{'往返耗时 ms':f && bot.rtt,'链路':quality,'请求拒绝':bot.rejected,
+            '可用堆 B':f?.heap || null,'最大连续块 B':f?.largest || null,'任务栈水位 B':f?.stack || null});
+        const allow = d?.configurable && bot.secure && authorized;
+        el('wifi').hidden = !allow;
+        text('config-hint', !d?.configurable ? '该服务不提供无线配置。' : !allow ?
+            '请在受信任的设备页面完成配对认证。' : '停机且无租约时可更新。网络重启后请重新连接并核对配置版本。');
+        disable('save',!bot.canConfigure);
+        el('events').replaceChildren(...bot.events.slice(0,10).map(entry => {
+            const li = document.createElement('li'); li.textContent = entry; return li;
+        }));
+    }
+}
+
+window.addEventListener('blur',() => bot.release());
+window.addEventListener('pagehide',() => { bot.release(); bot.close(); });
+document.addEventListener('visibilitychange',() => { if (document.hidden) bot.release(); });
+window.addEventListener('orientationchange',() => bot.release());
+setInterval(() => { if (page === 'readings' || page === 'nav') render(); },250);
+bot.connect();
