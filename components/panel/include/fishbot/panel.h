@@ -42,8 +42,15 @@ typedef enum {
     FB_TIMER_FAILED
 } fb_boot_t;
 
+/** \brief           Public service address only, never network secrets. */
+typedef struct {
+    char name[21], address[16];
+    bool available, ap, secure;
+} fb_web_info_t;
+
 typedef struct {
     fb_boot_t boot;
+    fb_web_info_t web;
     fb_link_t link;
     fb_readings_t sensors;
     fb_drive_state_t state;

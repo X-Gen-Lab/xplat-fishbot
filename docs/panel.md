@@ -30,3 +30,10 @@
 ## 视觉回归
 
 运行 `python3 -B scripts/preview.py`。输出为一位 PBM、两色 PNG、拼图和离线交互网页。测试数据在 [preview.c](../tests/panel/preview.c) 中，未链接进设备。摘要针对页序帧原始字节。视觉修改后检查所有场景，再逐项审阅 `build/preview/frames.sha256` 与 [基准](../tests/panel/frames.sha256) 的差异。
+
+## 手机服务地址
+
+Mobile 和 Hybrid 的 LINK 页显示设备名、IPv4、当前网络模式及 HTTPS 或 DEV HTTP。
+显示内容不含口令和密钥。地址丢失显示 OFFLINE，Web 未启动时不宣称可访问。
+WEB ONLY 表示没有活跃的 ROS 通道。合成预览新增 AP、开发 AP、STA、Hybrid 等待 Agent 和离线五种情况。
+控制状态、故障和过期优先级不变，任何时候均不能据此确认物理关断。

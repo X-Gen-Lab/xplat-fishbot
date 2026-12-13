@@ -24,6 +24,8 @@ CAPTIONS = {
     "write_off": "写失败 · 关断失败", "retried": "重试成功 · 保留关断失败",
     "secondary": "写失败 · 关断失败与超期", "late_off": "超期 · 关断历史",
     "estop_late": "急停 · 关断超期",
+    "ap": "直连 · HTTPS", "dev": "开发直连 · HTTP", "sta": "局域网 · HTTPS",
+    "hybrid": "局域网 · 等待 Agent", "lost": "局域网 · 已断开",
 }
 
 

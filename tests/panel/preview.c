@@ -72,6 +72,25 @@ int main(void) {
     i.sensors.imu_us = 14980000;
     save(&i, FB_PAGE_LINK, "local.raw");
     save(&i, FB_PAGE_SYSTEM, "system.raw");
+    i.web = (fb_web_info_t){.available = true,
+                            .ap = true,
+                            .secure = true,
+                            .name = "FISHBOT-3401A3C95B84",
+                            .address = "192.168.4.1"};
+    save(&i, FB_PAGE_LINK, "ap.raw");
+    i.web.secure = false;
+    save(&i, FB_PAGE_LINK, "dev.raw");
+    i.web.secure = true;
+    i.web.ap = false;
+    strcpy(i.web.address, "192.168.128.150");
+    save(&i, FB_PAGE_LINK, "sta.raw");
+    i.link = (fb_link_t){.network = true, .state = FB_LINK_WAIT_AGENT};
+    save(&i, FB_PAGE_LINK, "hybrid.raw");
+    i.web.address[0] = 0;
+    i.link = (fb_link_t){.state = FB_LINK_DISCONNECTED};
+    save(&i, FB_PAGE_LINK, "lost.raw");
+    i.web = (fb_web_info_t){0};
+    i.link = (fb_link_t){0};
     save(&i, FB_PAGE_ODOM, "invalid.raw");
     i.odom_valid = true;
     save(&i, FB_PAGE_ODOM, "estimate.raw");
