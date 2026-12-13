@@ -29,6 +29,13 @@ def sha(path):
     return sha256(path.read_bytes()).hexdigest()
 
 
+def check_mobile_timers(settings):
+    """Verify the generated timer placement even if a defaults layer is dropped."""
+    for option in ("ESP_TIMER_TASK_AFFINITY=0x1", "ESP_TIMER_TASK_AFFINITY_CPU1=y",
+                   "ESP_TIMER_ISR_AFFINITY_CPU1=y", "ESP_WIFI_TASK_PINNED_TO_CORE_0=y"):
+        require("CONFIG_" + option in settings, f"wrong Mobile timer or Wi-Fi core: {option}")
+
+
 def compare_stage(base, plan, ros, mobile):
     out = base / "build"
     desc = json_file(out / "project_description.json")
@@ -39,6 +46,7 @@ def compare_stage(base, plan, ros, mobile):
     require("CONFIG_APP_REPRODUCIBLE_BUILD=y" in settings, "reproducible IDF image required")
     layers = ["platform.defaults", "idf.defaults"] + (["defaults"] if ros else [])
     if mobile:
+        check_mobile_timers(settings)
         layers.append("esp.defaults")
     elif ros:
         layers.append("ros.defaults")

@@ -1,6 +1,6 @@
 # ESP32-S3 手机接入与恢复
 
-Mobile 与 Hybrid 将同一个[页面](../clients/web/package.json)嵌入设备。装有受信任的设备证书和独立网络凭据后，手机仅需浏览器和本地 Wi-Fi。**本版实物保持未签收、禁止驱动**。设备报告 `commissioned=false` 和 `motion=false`。实物射频、证书签发与手机信任链尚待验证。
+Mobile 与 Hybrid 将同一个[页面](../clients/web/package.json)嵌入设备。装有受信任的设备证书和独立网络凭据后，手机仅需浏览器和本地 Wi-Fi。**本版实物保持未签收、禁止驱动**。设备报告 `commissioned=false` 和 `motion=false`。隔离开发热点已有[单板观测](verification.md)，STA 切换、证书签发与手机信任链尚待验证。
 
 HTTPD 仅有两个连接槽。页面响应要求关闭连接，并在发送后安排释放。满员时不启用按最近使用时间逐出已有连接。两个 WebSocket 都占用时，新浏览器需等待空位。
 

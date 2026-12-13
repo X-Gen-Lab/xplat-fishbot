@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from ci_impact import select, changes, verify
 from firmware import RECORD, development_stage, digest, files, identity
+from image_check import check_mobile_timers
 from layout import require
 from ros_processes import confirmed, fresh_after, observe
 
@@ -70,6 +71,17 @@ def reject(fn, *args):
     except ValueError:
         return
     raise AssertionError(f"expected rejection: {fn.__name__}")
+
+
+def test_mobile_timers():
+    settings = {"CONFIG_ESP_TIMER_TASK_AFFINITY=0x1", "CONFIG_ESP_TIMER_TASK_AFFINITY_CPU1=y",
+                "CONFIG_ESP_TIMER_ISR_AFFINITY_CPU1=y", "CONFIG_ESP_WIFI_TASK_PINNED_TO_CORE_0=y"}
+    check_mobile_timers(settings)
+    for item in settings:
+        reject(check_mobile_timers, settings - {item})
+    reject(check_mobile_timers, {item.replace("CPU1", "CPU0").replace("0x1", "0x0")
+                                 for item in settings})
+    print("PASS Mobile and Hybrid timer isolation, missing or CPU0 settings rejected")
 
 
 def test_feedback():
@@ -163,5 +175,6 @@ if __name__ == "__main__":
         test_cache(Path(tmp))
     test_impact()
     test_matrix()
+    test_mobile_timers()
     test_feedback()
     print("PASS source refresh, cache integrity, tool/message invalidation and CI impact")
