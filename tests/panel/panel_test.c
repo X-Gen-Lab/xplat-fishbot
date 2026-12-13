@@ -212,7 +212,22 @@ int main(void) {
         show(&p, &i, i.link.at_us,
              second <= 10 ? FB_PAGE_DASH : FB_PAGE_WHEELS);
     }
-    fb_view_t view = fb_panel_view(&i, 14000000);
+    i.link = (fb_link_t){.state = FB_LINK_LOCAL};
+    i.web = (fb_web_info_t){.available = true,
+                            .ap = true,
+                            .address = "192.168.4.1",
+                            .pin = 12345678};
+    static const fb_page_t s_pages[] = {FB_PAGE_DASH, FB_PAGE_WHEELS,
+                                        FB_PAGE_SENSORS, FB_PAGE_ODOM,
+                                        FB_PAGE_SYSTEM};
+    for (unsigned j = 0; j < 10; ++j) {
+        show(&p, &i, 15000000u + 5000000u * j,
+             j % 2 ? s_pages[j / 2] : FB_PAGE_LINK);
+    }
+    i.state = FB_RUN;
+    i.disabled = false;
+    show(&p, &i, 65000000u, FB_PAGE_DASH);
+    fb_view_t view = fb_panel_view(&i, 65000000u);
     clock_t start = clock();
     for (int k = 0; k < 8000; ++k)
         fb_panel_draw(p.image, &view, (fb_page_t)(k % FB_PAGE_COUNT));

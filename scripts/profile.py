@@ -33,8 +33,14 @@ def render(doc, pins):
     require(all(cal[k] is None for k in ("imu_vertical_axis", "gyro_bias_radps",
                                          "wheel_radius_m", "drive_ratio")),
             "no physical calibration evidence in this revision")
+    # FishROS stores the nominal travel per tick truncated to whole nanometres.
+    ticks = sim["motor_reduction"] * sim["counts_per_motor_rev"]
+    nominal = math.floor(math.tau * sim["radius_m"] * 1e9 / ticks) / 1e9
+    require(all(step == nominal for step in cal["meters_per_count"]),
+            "nominal wheel geometry and encoder scale disagree")
     require(control["max_feedback_mps"] > control["wheel_mps"] and
-            sim["deadband"] < control["max_duty"], "invalid control envelope")
+            sim["deadband"] < control["default_duty"] <= control["max_duty"],
+            "invalid control envelope")
     rate = min(control["accel_mps2"], control["decel_mps2"])
     j = control["jerk_mps3"]
     ai, ji = round(rate * 1e12), round(j * 1e12)
@@ -45,6 +51,22 @@ def render(doc, pins):
         ai, ji = an * jd, jn * ad
     n = (ai * (2000000 // doc["period_us"]) + ji - 1) // ji
     require(1 <= n <= 32, "jerk bound requires too much history")
+
+    manual = doc["manual_response"]
+    pid = []
+    for key, scale in (("kp", 100), ("ki", 100), ("kd", 1000)):
+        value = round(manual[key] * scale)
+        require(value / scale == manual[key], "manual PID precision")
+        pid.append(value)
+    wheel = control["wheel_mps"]
+    top = manual["wheel_mps"]
+    require(wheel < top < control["max_feedback_mps"], "invalid manual wheel limit")
+    turn = math.floor(2 * top / (cal["track_m"] + cal["wheelbase_m"]) * 1e6) / 1e6
+    require(manual["blend_mps"] <= wheel and
+            manual["offset"] + manual["quadratic"] * top * top <= control["max_duty"],
+            "manual feedforward exceeds wheel envelope")
+    require(manual["accel_mps2"] * 200 <= manual["jerk_mps3"] * 32,
+            "manual jerk bound requires too much history")
 
     def vector(items):
         return "{" + ", ".join(map(str, items)) + "}"
@@ -71,6 +93,16 @@ static_assert(FB_PERIOD_US == {doc['period_us']}, "control period");
 typedef char fb_period_check_t[FB_PERIOD_US == {doc['period_us']} ? 1 : -1];
 #endif
 
+#define FB_MANUAL_MPS   ({top})
+#define FB_MANUAL_YAW   ({turn})
+#define FB_MANUAL_ACCEL ({manual['accel_mps2']})
+#define FB_MANUAL_JERK  ({manual['jerk_mps3']})
+#define FB_MANUAL_PID                                                          \\
+    {{ {", ".join(map(str, pid))} }}
+#define FB_MANUAL_OFFSET    ({manual['offset']})
+#define FB_MANUAL_BLEND_MPS ({manual['blend_mps']})
+#define FB_MANUAL_QUADRATIC ({manual['quadratic']})
+
 static const fb_wheel_map_t s_board_mapping = {{.socket_of_wheel = {{0, 1, 2, 3}},
                                                .verified = false}};
 
@@ -86,6 +118,7 @@ static const fb_calibration_t s_board_profile = {{
     .kp = {control['kp']},
     .ki = {control['ki']},
     .max_duty = {control['max_duty']},
+    .default_duty = {control['default_duty']},
     .max_feedback_mps = {control['max_feedback_mps']},
     .channel_mask = 1,
     .commissioned = false}};

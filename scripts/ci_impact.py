@@ -5,8 +5,11 @@ import subprocess
 import sys
 
 
+MODES = ["hybrid", "local", "microros", "mobile"]
+
+
 def select(paths):
-    all_checks = {"host", "platform", "local", "microros", "sil", "ros", "agent"}
+    all_checks = {"host", "platform", "sil", "ros", "agent", "web", *MODES}
     jobs = set()
     if not paths:
         return all_checks
@@ -14,16 +17,20 @@ def select(paths):
         if path in {"README.md", "AGENTS.md"} or (
                 path.startswith("docs/") and path.endswith(".md")):
             continue
-        if path.startswith(("ros2/src/fishbot_bringup/", "tests/ros2/")) or path == "scripts/ros_check.sh":
+        if path.startswith("clients/web/"):
+            jobs.update({"web", "mobile", "hybrid", "ros"})
+        elif path.startswith(("ros2/src/fishbot_bringup/", "tests/ros2/")) or path == "scripts/ros_check.sh":
             jobs.add("ros")
         elif path.startswith("tests/microros/") or path in {"scripts/agent_build.sh", "scripts/agent_check.sh"}:
             jobs.update({"host", "agent"})
         elif path.startswith("ros2/src/fishbot_interfaces/") or path in {
                 "integrations/microros/main/network.c", "integrations/microros/main/session.c",
                 "dependencies/repos.lock.json"}:
-            jobs.update({"host", "platform", "microros", "agent", "ros"})
+            jobs.update({"host", "platform", "microros", "hybrid", "agent", "ros", "web"})
+            if path.endswith("network.c"):
+                jobs.add("mobile")
         elif path.startswith("simulation/") and path != "simulation/model.h":
-            jobs.update({"sil", "ros", "host"})
+            jobs.update({"sil", "ros", "host", "web"})
         else:
             return all_checks
     return jobs
@@ -47,16 +54,16 @@ def changes():
 
 
 def verify(jobs, full):
-    flags = {"host", "platform", "ros", "agent", "sil"}
+    flags = {"host", "platform", "ros", "agent", "sil", "web"}
     if set(jobs) != flags | {"fast", "firmware"}:
         raise ValueError("missing or unknown job")
     scope = jobs["fast"]["outputs"]
     if set(scope) != flags | {"firmware"} or any(scope[k] not in ("0", "1") for k in flags):
         raise ValueError("incomplete or invalid selection")
     modes = json.loads(scope["firmware"])
-    if modes not in ([], ["microros"], ["local", "microros"]):
+    if modes not in ([], ["hybrid", "microros"], ["hybrid", "mobile"], ["hybrid", "microros", "mobile"], MODES):
         raise ValueError("invalid firmware matrix")
-    if full and (any(scope[k] != "1" for k in flags) or modes != ["local", "microros"]):
+    if full and (any(scope[k] != "1" for k in flags) or modes != MODES):
         raise ValueError("incomplete candidate gates")
     required = {"fast"} | {k for k in flags if scope[k] == "1"}
     if modes:
@@ -77,7 +84,7 @@ if __name__ == "__main__":
         sys.exit(0)
     jobs = select(changes())
     with open(os.environ["GITHUB_OUTPUT"], "a") as fp:
-        for key in ("host", "platform", "ros", "agent", "sil"):
+        for key in ("host", "platform", "ros", "agent", "sil", "web"):
             print(f"{key}={int(key in jobs)}", file=fp)
-        print("firmware=" + json.dumps(sorted(jobs & {"local", "microros"})), file=fp)
+        print("firmware=" + json.dumps(sorted(jobs.intersection(MODES))), file=fp)
     print("Required jobs:", sorted(jobs))

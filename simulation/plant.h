@@ -28,6 +28,7 @@ typedef struct {
     bool lose_imu, lose_sonar, missed, off_failure;
     double load, slip[4], motor[4], tau[4];
     uint64_t clock_us, sample_us;
+    bool (*revoked)(void* ctx); /* Optional live guard, unset in replay. */
 } fb_plant_t;
 
 /**

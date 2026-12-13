@@ -1,9 +1,9 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "FishBot V3 static inputs in SI units",
+  "title": "FishBot V4 static inputs in SI units",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schema", "mode", "chassis", "period_us", "calibration", "control", "simulation"],
+  "required": ["schema", "mode", "chassis", "period_us", "calibration", "control", "manual_response", "simulation"],
   "properties": {
     "schema": {"const": 1},
     "mode": {"enum": ["observe", "fixture", "chassis"]},
@@ -27,7 +27,7 @@
     "control": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["linear_mps", "wheel_mps", "yaw_radps", "accel_mps2", "decel_mps2", "jerk_mps3", "kp", "ki", "max_duty", "max_feedback_mps"],
+      "required": ["linear_mps", "wheel_mps", "yaw_radps", "accel_mps2", "decel_mps2", "jerk_mps3", "kp", "ki", "default_duty", "max_duty", "max_feedback_mps"],
       "properties": {
         "linear_mps": {"$ref": "#/definitions/speed"},
         "wheel_mps": {"$ref": "#/definitions/speed"},
@@ -37,16 +37,35 @@
         "jerk_mps3": {"type": "number", "minimum": 0.01, "maximum": 20000},
         "kp": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 100},
         "ki": {"type": "number", "minimum": 0, "exclusiveMaximum": 1000},
+        "default_duty": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
         "max_duty": {"type": "number", "exclusiveMinimum": 0, "maximum": 1},
         "max_feedback_mps": {"$ref": "#/definitions/speed"}
+      }
+    },
+    "manual_response": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["wheel_mps", "accel_mps2", "jerk_mps3", "kp", "ki", "kd", "offset", "blend_mps", "quadratic"],
+      "properties": {
+        "wheel_mps": {"$ref": "#/definitions/speed"},
+        "accel_mps2": {"$ref": "#/definitions/speed"},
+        "jerk_mps3": {"type": "number", "minimum": 0.01, "maximum": 20000},
+        "kp": {"type": "number", "minimum": 0.5, "maximum": 4},
+        "ki": {"type": "number", "minimum": 0, "maximum": 16},
+        "kd": {"type": "number", "minimum": 0, "maximum": 0.03},
+        "offset": {"type": "number", "minimum": 0, "exclusiveMaximum": 1},
+        "blend_mps": {"$ref": "#/definitions/speed"},
+        "quadratic": {"type": "number", "minimum": 0}
       }
     },
     "simulation": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["radius_m", "sonar_offset_m", "gyro_bias_radps", "tau_s", "gain_mps", "deadband"],
+      "required": ["radius_m", "motor_reduction", "counts_per_motor_rev", "sonar_offset_m", "gyro_bias_radps", "tau_s", "gain_mps", "deadband"],
       "properties": {
         "radius_m": {"$ref": "#/definitions/dimension"},
+        "motor_reduction": {"type": "integer", "minimum": 1, "maximum": 10000},
+        "counts_per_motor_rev": {"type": "integer", "minimum": 1, "maximum": 1000000},
         "sonar_offset_m": {"type": "number", "minimum": 0, "maximum": 1},
         "gyro_bias_radps": {"type": "number", "minimum": -1, "maximum": 1},
         "tau_s": {"$ref": "#/definitions/four"},

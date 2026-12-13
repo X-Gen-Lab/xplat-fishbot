@@ -200,7 +200,7 @@ def evaluate(name, case, rows):
                       "expected lateral and angular reversals")
         if name == "low_speed":
             check(.02 < rows[-1]["x"] < .07 and rows[-1]["t0"] == .012 and
-                  {r["w0"] for r in rows[200:]} == {.0103133, .0206266}, "encoder quantization")
+                  {r["w0"] for r in rows[200:]} == {.0076159, .0152318}, "encoder quantization")
         if name == "load":
             before = statistics.mean(r["body_vx"] for r in rows[AT-30:AT])
             loaded = statistics.mean(r["body_vx"] for r in rows[AT:AT+30])

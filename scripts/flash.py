@@ -12,7 +12,7 @@ SETTINGS = {"flash_mode": "dio", "flash_freq": "80m", "flash_size": "4MB"}
 
 def flash_record(out, locked, version, merged=None):
     names = (("bootloader.bin", "partition-table.bin", "app.bin") if locked else
-             ("bootloader/bootloader.bin", "partition_table/partition-table.bin", "fishbot_v3.bin"))
+             ("bootloader/bootloader.bin", "partition_table/partition-table.bin", "fishbot_v4.bin"))
     expected = {hex(offset): name for offset, name in zip(OFFSETS, names)}
     recipe = json_file(out / "flasher_args.json")
     require(recipe["flash_files"] == expected and recipe["flash_settings"] == SETTINGS,
@@ -39,7 +39,7 @@ def flash_record(out, locked, version, merged=None):
                              sha256=sha256(data).hexdigest()))
     if locked:
         require(json_file(out / "flash-plan.json")["images"] == segments, "native recipe drift")
-    project = b"xplat_native" if locked else b"fishbot_v3"
+    project = b"xplat_native" if locked else b"fishbot_v4"
     require(data[48:80].split(b"\0")[0] == version.encode() and
             data[80:112].split(b"\0")[0] == project and
             data[176:208] == sha256((out / names[2]).with_suffix(".elf").read_bytes()).digest(),

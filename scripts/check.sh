@@ -53,6 +53,8 @@ test_c -Iports/esp_idf/include -Iports/esp_idf/private -Itests/esp_idf \
        -I"$work" -DSOC_MCPWM_GROUPS=2 -DSOC_MCPWM_OPERATORS_PER_GROUP=2 \
        -DSOC_PCNT_UNITS_PER_GROUP=4 ports/esp_idf/drive.c tests/esp_idf/driver_test.c
 bash tests/app/check.sh
+bash tests/mobile/check.sh
+bash tests/esp_idf/mobile.sh
 bash tests/sensors/check.sh
 bash tests/microros/check.sh
 python3 -B tests/layout_test.py

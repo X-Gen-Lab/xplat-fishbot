@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <package format="3">
   <name>fishbot_bringup</name>
-  <version>3.0.0</version>
+  <version>4.0.0</version>
   <description>Four-wheel host bridge, diagnostics and production C simulation</description>
   <maintainer email="maintainer@example.invalid">FishBot application team</maintainer>
   <license>NOASSERTION</license>
@@ -20,9 +20,9 @@
   <exec_depend>nav2_common</exec_depend>
   <depend>slam_toolbox</depend>
   <build_depend>boost</build_depend>
-  <test_depend>nav2_msgs</test_depend>
+  <exec_depend>nav2_msgs</exec_depend>
   <test_depend>lifecycle_msgs</test_depend>
-  <test_depend>action_msgs</test_depend>
+  <exec_depend>action_msgs</exec_depend>
   <exec_depend>tf2_ros_py</exec_depend>
   <exec_depend>tf2_msgs</exec_depend>
   <exec_depend>launch_ros</exec_depend>

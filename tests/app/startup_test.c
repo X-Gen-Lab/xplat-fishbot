@@ -15,6 +15,7 @@
 #include "mock_sdk.h"
 #include <setjmp.h>
 #include <stdarg.h>
+#include <stdio.h>
 #include <string.h>
 
 void app_main(void);
@@ -26,6 +27,7 @@ static const char* s_case;
 static jmp_buf s_yield;
 static uint64_t s_now = 500000;
 static unsigned s_first_reports;
+static unsigned s_geometry_reports, s_encoder_reports, s_duty_reports;
 static unsigned s_opens, s_closes, s_releases, s_off, s_logs;
 static unsigned s_deletes, s_wakes, s_notifies, s_queue_releases;
 static bool s_in_worker, s_started, s_ros, s_timer_leak_reported;
@@ -42,6 +44,28 @@ static bool fail(const char* name) {
 void fb_test_log(const char* tag, const char* format, ...) {
     assert(!s_in_worker && tag && format);
     ++s_logs;
+    if (!strcmp(tag, "geometry") || !strcmp(tag, "encoders") ||
+        !strcmp(tag, "drive_caps")) {
+        char line[128];
+        va_list args;
+        va_start(args, format);
+        int size = vsnprintf(line, sizeof line, format, args);
+        va_end(args);
+        assert(size > 0 && (unsigned)size < sizeof line);
+        if (!strcmp(tag, "geometry")) {
+            assert(!strcmp(line, "nominal=mecanum_x track_mm=177 base_mm=216 "
+                                 "step_nm=76159 verified=0"));
+            ++s_geometry_reports;
+        } else if (!strcmp(tag, "drive_caps")) {
+            assert(
+                !strcmp(line, "max_duty_pct=100 default_duty_pct=15 mask=1"));
+            ++s_duty_reports;
+        } else {
+            assert(!strcmp(line, "n=2 counts=17,100,2147483648,4294967295 "
+                                 "writes=0"));
+            ++s_encoder_reports;
+        }
+    }
     if (fail("cycle-wrap") && strstr(format, "first=%lu")) {
         va_list args;
         va_start(args, format);
@@ -54,7 +78,11 @@ void fb_test_log(const char* tag, const char* format, ...) {
     }
 }
 
+#if defined(FISHBOT_MOBILE) && !defined(FISHBOT_ROS)
+bool fb_drive_open_mobile(void) {
+#else
 bool fb_drive_open(void) {
+#endif
     assert(!s_opens);
     ++s_opens;
     return !fail("drive") && !fail("close");
@@ -85,7 +113,10 @@ void fb_drive_sample(fb_feedback_t* sample) {
     sample->start = s_now;
     sample->end = s_now + 20;
     s_now += 30;
+    sample->count[0] = 17;
     sample->count[1] = 100;
+    sample->count[2] = UINT32_C(2147483648);
+    sample->count[3] = UINT32_MAX;
     sample->valid =
         fail("partial") || (fail("cycle-wrap") && s_wakes == 2) ? 13 : 15;
 }
@@ -132,10 +163,32 @@ void fb_sensors_release_queues(void) {
 }
 
 void fb_sensors_get(fb_readings_t* out) {
+#ifndef FISHBOT_MOBILE
     assert(!s_in_worker);
+#endif
     *out =
         (fb_readings_t){.imu_status = s_started ? FB_SAMPLE_OK : FB_NO_DEVICE};
+    out->supply_mv = fail("usb") ? 4870 : 11700;
+    out->supply_ready = !fail("usb");
 }
+
+#ifdef FISHBOT_MOBILE
+static bool s_mobile_started;
+
+void fb_mobile_start(void) {
+    assert(!s_notifies && s_task && !s_mobile_started);
+    s_mobile_started = true;
+}
+
+bool fb_mobile_manual(void) {
+    assert(s_mobile_started);
+    return !fail("observe");
+}
+
+void fb_mobile_panel(fb_panel_input_t* out) {
+    out->web.available = s_mobile_started;
+}
+#endif
 
 #ifdef FISHBOT_ROS
 void fb_ros_start(void) {
@@ -229,6 +282,8 @@ int64_t esp_timer_get_time(void) {
 esp_err_t esp_timer_create(const esp_timer_create_args_t* args,
                            esp_timer_handle_t* timer) {
     assert(args->dispatch_method == ESP_TIMER_TASK);
+    if (fail("cycle-wrap"))
+        ((fb_controller_t*)s_task_arg)->cycle = UINT32_MAX;
     if (fail("timer-create")) {
         return -1;
     }
@@ -327,8 +382,6 @@ static void check_worker(void) {
     assert(panel.boot == FB_WORKER_READY && !panel.permitted);
     assert(!fb_snapshot(&copy, &values));
     s_in_worker = true;
-    if (fail("cycle-wrap"))
-        ((fb_controller_t*)s_task_arg)->cycle = UINT32_MAX;
     if (setjmp(s_yield) == 0) {
         s_task(s_task_arg);
         assert(false);
@@ -336,8 +389,18 @@ static void check_worker(void) {
     s_in_worker = false;
     fb_control_report();
     assert(fb_snapshot(&copy, &values));
+    assert(s_encoder_reports == (unsigned)(copy.valid == 15));
     assert(values.imu_status == (s_started ? FB_SAMPLE_OK : FB_NO_DEVICE));
     assert(copy.sample_us == s_now && !copy.commissioned && !copy.write_mask);
+#ifdef FISHBOT_MOBILE
+    assert(copy.local_manual == fb_mobile_manual());
+    assert(copy.channel_mask == (copy.local_manual ? 15u : 1u));
+    if (copy.local_manual && copy.valid == 15)
+        assert(copy.supply_ready == !fail("usb"));
+    assert(!copy.session && !copy.idle_token && !copy.arm_epoch);
+#else
+    assert(!copy.local_manual && copy.channel_mask == 1);
+#endif
     assert(copy.disabled != fail("off"));
     fb_control_read_panel(&panel);
     assert(panel.sensors.imu_seq == 91 && panel.link.at_us == 42);
@@ -389,6 +452,9 @@ static void check_worker(void) {
     assert(fb_snapshot(&copy, &values));
     ++s_now;
     assert(!fb_snapshot(&copy, &values));
+    unsigned prior = s_encoder_reports;
+    fb_control_report();
+    assert(s_encoder_reports == prior);
     fb_control_read_panel(&panel);
     assert(panel.state == copy.state && !panel.valid && !panel.odom_valid);
     assert(!panel.permitted);
@@ -419,6 +485,8 @@ int main(int argc, char** argv) {
         assert(s_releases == (unsigned)degraded && s_started != degraded);
         check_worker();
     }
+    assert(s_geometry_reports == (unsigned)(!fail("drive") && !fail("close")));
+    assert(s_geometry_reports == s_duty_reports);
     assert(s_logs > 0);
     return 0;
 }

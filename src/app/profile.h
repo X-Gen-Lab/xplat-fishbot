@@ -15,21 +15,32 @@ static_assert(FB_PERIOD_US == 10000, "control period");
 typedef char fb_period_check_t[FB_PERIOD_US == 10000 ? 1 : -1];
 #endif
 
+#define FB_MANUAL_MPS   (0.311)
+#define FB_MANUAL_YAW   (1.582697)
+#define FB_MANUAL_ACCEL (2.5)
+#define FB_MANUAL_JERK  (170)
+#define FB_MANUAL_PID                                                          \
+    { 360, 1200, 10 }
+#define FB_MANUAL_OFFSET    (0.222)
+#define FB_MANUAL_BLEND_MPS (0.02)
+#define FB_MANUAL_QUADRATIC (5.4)
+
 static const fb_wheel_map_t s_board_mapping = {.socket_of_wheel = {0, 1, 2, 3},
                                                .verified = false};
 
 static const fb_calibration_t s_board_profile = {
-    .g = {FB_DIFFERENTIAL,
-          0.36,
+    .g = {FB_MECANUM_X,
+          0.177,
           0.216,
           0.18,
-          {0.000103133, 0.000103133, 0.000103133, 0.000103133}},
+          {7.6159e-05, 7.6159e-05, 7.6159e-05, 7.6159e-05}},
     .limits = {0.18, 1.0, 0.8, 0.8, 8},
     .motor_sign = {-1, 1, -1, 1},
     .encoder_sign = {1, -1, 1, -1},
     .kp = 0.6,
     .ki = 1.5,
-    .max_duty = 0.15,
+    .max_duty = 1.0,
+    .default_duty = 0.15,
     .max_feedback_mps = 1.5,
     .channel_mask = 1,
     .commissioned = false};

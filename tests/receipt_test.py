@@ -15,7 +15,7 @@ original = Path(sys.argv[1])
 records = {mode: json_file(BUILD / mode / RECORD) for mode in MODES}
 current = source()
 validate(original, current, records)
-cases = ("missing", "edited", "mode", "commit", "repeated", "failed-log", "skipped", "exit", "id",
+cases = ("omit-web", "gateway-args", "wrong-mobile-build", "missing", "edited", "mode", "commit", "repeated", "failed-log", "skipped", "exit", "id",
          "sil-substitute", "ros-substitute", "sil-empty", "ros-empty", "child-error", "slam-exit",
          "sim-exit", "sim-pid", "echo", "backup", "host-args", "ros-args", "agent-args", "sil-root",
          "style-args", "driver", "peer-count", "client-hold", "client-stop", "client-sync",
@@ -31,7 +31,13 @@ for case in cases:
         index = folder / "checks.json"
         data = json_file(index)
         path = folder / "local-b.json"
-        if case == "no-reference":
+        if case == "omit-web":
+            del data["steps"]["web-b"]
+        elif case == "gateway-args":
+            data["steps"]["gateway"]["command"][2] = "echo"
+        elif case == "wrong-mobile-build":
+            data["steps"]["hybrid-b"]["command"][-1] = "mobile"
+        elif case == "no-reference":
             validate(folder, current, records)
             reference.unlink()
         elif case == "reindexed":

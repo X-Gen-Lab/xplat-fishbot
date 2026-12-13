@@ -66,6 +66,13 @@ static fb_page_t select_page(const fb_view_t* v, uint64_t elapsed) {
         return FB_PAGE_DASH;
     if (v->link_stale || v->tx_stale)
         return FB_PAGE_LINK;
+    if (i->web.pin) {
+        static const fb_page_t s_diagnostics[] = {FB_PAGE_DASH, FB_PAGE_WHEELS,
+                                                  FB_PAGE_SENSORS, FB_PAGE_ODOM,
+                                                  FB_PAGE_SYSTEM};
+        uint64_t slot = elapsed / 5000000u;
+        return slot % 2 ? s_diagnostics[(slot / 2) % 5] : FB_PAGE_LINK;
+    }
     /* Use actual state edges as the anchor. Active driving never rotates. */
     static const fb_page_t s_pages[] = {
         FB_PAGE_DASH, FB_PAGE_DASH, FB_PAGE_WHEELS, FB_PAGE_SENSORS,

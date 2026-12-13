@@ -44,6 +44,68 @@ static bool fail(const char* name) {
     return strcmp(s_case, name) == 0;
 }
 
+static int s_adc, s_cal;
+static bool s_adc_released;
+
+uint32_t fb_test_sar_date(void) {
+    if (fail("adc-absent"))
+        return 0;
+    return fail("adc-floating") ? SENS_SAR_DATE_V : 0x2101180u;
+}
+
+int adc_oneshot_io_to_channel(int pin, int* unit, int* channel) {
+    assert(pin == 14);
+    *unit = 1;
+    *channel = 3;
+    return 0;
+}
+
+int adc_oneshot_new_unit(const adc_oneshot_unit_init_cfg_t* cfg, void** out) {
+    assert(cfg->unit_id == 1);
+    *out = &s_adc;
+    return fail("adc-fail");
+}
+
+int adc_oneshot_config_channel(void* adc, int chan,
+                               const adc_oneshot_chan_cfg_t* cfg) {
+    assert(adc == &s_adc && chan == 3 && cfg->atten == ADC_ATTEN_DB_12);
+    return 0;
+}
+
+int adc_cali_create_scheme_curve_fitting(
+    const adc_cali_curve_fitting_config_t* cfg, void** cal) {
+    assert(cfg->chan == 3 && cfg->unit_id == 1 &&
+           cfg->atten == ADC_ATTEN_DB_12);
+    *cal = &s_cal;
+    return fail("adc-cal");
+}
+
+int adc_oneshot_del_unit(void* adc) {
+    assert(adc == &s_adc && !s_adc_released);
+    assert(fail("adc-cal") || fail("adc-absent") || fail("adc-floating"));
+    s_adc_released = true;
+    return 0;
+}
+
+int adc_oneshot_read(void* adc, int channel, int* value) {
+    static unsigned s_reads;
+    assert(adc == &s_adc && channel == 3 && !s_adc_released);
+    assert(!fail("adc-absent") && !fail("adc-floating"));
+    if (fail("adc-gap") && s_tick >= 32 && s_tick < 40)
+        return -1;
+    bool usb = fail("usb") || (fail("adc-drop") && s_tick == 30);
+    *value = fail("adc-clip") ? 4095
+             : ++s_reads % 3  ? (usb ? 970 : 2330)
+                              : 1100;
+    return 0;
+}
+
+int adc_cali_raw_to_voltage(void* cal, int raw, int* mv) {
+    assert(cal == &s_cal);
+    *mv = raw;
+    return 0;
+}
+
 void fb_test_log(const char* tag, const char* format, ...) {
     assert(tag && format);
 }
@@ -341,6 +403,19 @@ static void read_panel(fb_panel_input_t* input) {
 /** \brief           Check timeout and failure values before a later recovery.
  */
 static void check_reading(fb_readings_t r) {
+    if (fail("adc-absent") || fail("adc-floating")) {
+        assert(s_adc_released && !r.supply_mv && !r.supply_ready);
+    } else if (fail("adc-clip") || fail("adc-cal") || fail("adc-fail") ||
+               (fail("adc-gap") && s_tick >= 37 && s_tick < 40)) {
+        assert(!r.supply_mv && !r.supply_ready);
+    } else if (fail("usb") || (fail("adc-drop") && s_tick == 30)) {
+        assert(r.supply_mv == 4869 && !r.supply_ready);
+    } else {
+        bool qualifying = s_tick < 10 ||
+                          (fail("adc-drop") && s_tick > 30 && s_tick < 41) ||
+                          (fail("adc-gap") && s_tick >= 40 && s_tick < 50);
+        assert(r.supply_mv == 11696 && r.supply_ready != qualifying);
+    }
     assert(r.led_failed == (fail("led") || fail("no-led")));
     if (fail("frame") && s_tick == 13) {
         assert(r.imu_status == FB_BUS_ERROR);

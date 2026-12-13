@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from firmware import RECORD, digest, output, run, source
 from layout import ROOT, json_file, require
-from package import MODES, ROS_CHECK
+from package import MODES, ROS_CHECK, MOBILE_ROS
 
 
 def check(cwd, log, *cmd, env=None):
@@ -48,6 +48,16 @@ def qualify(out, selected):
               "--nexus", os.environ["NEXUS"])
         execute(first, evidence / "host.log", "bash", "scripts/build.sh", "host")
         execute(first, evidence / "sil.log", "bash", "scripts/build.sh", "sil", out / "traces")
+    if selected in (None, "mobile", "hybrid"):
+        for folder in roots:
+            execute(folder, evidence / f"web-{folder.name}.log", "bash", "scripts/web.sh", "build")
+        require(json_file(first / "clients/web/package.json")["version"] ==
+                json_file(first / "src/component.json")["version"], "Web/app version mismatch")
+        require((first / "clients/web/dist/SHA256SUMS").read_bytes() ==
+                (roots[1] / "clients/web/dist/SHA256SUMS").read_bytes(), "different Web builds")
+    if not selected:
+        execute(first, evidence / "integration.log", "bash", "scripts/mobile.sh", "--test")
+        execute(first, evidence / "browser.log", "bash", "scripts/web.sh", "browser", out / "browser")
     images = {}
     for mode in [selected] if selected else MODES:
         records = []
@@ -73,6 +83,12 @@ def qualify(out, selected):
         execute(first, evidence / "ros.log", "bash", "-ec",
               ROS_CHECK,
               "ros", os.environ.get("FISHBOT_ROS_ENV", ""), out / "ros", env=env)
+        web_env = dict(env, PATH=str(Path(shutil.which("node")).parent) + ":" + env["PATH"])
+        for key in ("FONTCONFIG_FILE", "PLAYWRIGHT_BROWSERS_PATH"):
+            if key in os.environ:
+                web_env[key] = os.environ[key]
+        execute(first, evidence / "gateway.log", "bash", "-ec",
+                MOBILE_ROS, "ros", os.environ.get("FISHBOT_ROS_ENV", ""), out / "ros", env=web_env)
         execute(first, evidence / "agent.log", "bash", "scripts/agent_check.sh", out / "agent",
               Path(os.environ["FISHBOT_AGENT_PREFIX"]).resolve(), Path(os.environ["CACHE"]).resolve())
         for key, name, path in (("ros", "ros-packages.tsv", out / "ros/ros-packages.tsv"),

@@ -15,6 +15,12 @@
 bool fb_drive_open(void);
 
 /**
+ * \brief           Use the standalone mobile carrier of 1 kHz.
+ * \return          False on duplicate open or initialization failure.
+ */
+bool fb_drive_open_mobile(void);
+
+/**
  * \brief           Unwind unclaimed hardware in reverse acquisition order.
  * \return          False keeps failed handles owned and blocks reopening.
  */

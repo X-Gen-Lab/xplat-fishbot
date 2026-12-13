@@ -25,11 +25,18 @@ typedef struct {
     unsigned fault_write_mask;
     uint32_t off_failures, timing_faults;
     bool off_failed, timing_failed;
-    bool commissioned, disabled, odom_valid;
+    bool commissioned, local_manual, disabled, odom_valid;
+    bool supply_ready;
+    uint32_t supply_mv;
+    fb_stall_t stall;
+    fb_pid_t pid;
+    unsigned no_progress;
+    uint32_t high_us;
     fb_drive_state_t state;
     fb_drive_reason_t reason;
     fb_planar_t pose, twist;
-    double measured[4];
+    double measured[4], target[4], duty[4], duty_limit;
+    bool stationary;
     float pose_cov[9], twist_cov[9];
     bool imu_fused;
 } fb_control_snapshot_t;
@@ -77,6 +84,31 @@ void fb_link_status(const fb_link_t* link);
  * \note            Task context only. No wait for a new value or I/O.
  */
 bool fb_snapshot(fb_control_snapshot_t* control, fb_readings_t* sensors);
+
+/**
+ * \brief           Serialize a lease transition, withdrawal or value transfer.
+ * \param[in]       message: Borrowed single operation. A bare nonzero session
+ *                  reserves the mailbox after a disabled idle snapshot.
+ * \return          True means accepted for processing, never confirmation.
+ */
+bool fb_mobile_submit(const fb_mailbox_t* message);
+
+#ifdef FISHBOT_MOBILE
+/** \brief           Initialize network settings before control release. */
+void fb_mobile_start(void);
+
+/**
+ * \brief           Check provisioned AP authority before the first cycle.
+ * \return          True for the board-bound standalone manual service.
+ */
+bool fb_mobile_manual(void);
+
+/**
+ * \brief           Copy network identity without waiting in sensing context.
+ * \param[in,out]   out: Required panel copy, modified only during the call.
+ */
+void fb_mobile_panel(fb_panel_input_t* out);
+#endif
 
 #ifdef FISHBOT_ROS
 /** \brief           Complete network settings access before periodic control.

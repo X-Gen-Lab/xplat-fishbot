@@ -6,7 +6,7 @@ cd "$root"
 export PYTHONDONTWRITEBYTECODE=1
 unset PYTHONOPTIMIZE
 usage() {
-    echo 'usage: build.sh [--incremental] local|microros [XPLAT [CACHE]]
+    echo 'usage: build.sh [--incremental] local|mobile|microros|hybrid [XPLAT [CACHE]]
        build.sh host | sil [OUT] | ros [OUT] | qualification OUT | package OUT' >&2
     exit 2
 }
@@ -22,11 +22,11 @@ if [[ ${1:-} = --incremental ]]; then
     flags+=(--incremental)
     shift
 fi
-[[ ${1:-} = local || ${1:-} = microros ]] || usage
+[[ ${1:-} =~ ^(local|mobile|microros|hybrid)$ ]] || usage
 mode=$1
 platform=${2:-${XPLAT:-}}
 [[ -n $platform && $# -le 3 ]] || usage
-if [[ $mode = microros ]]; then
+if [[ $mode != local ]]; then
     flags+=(--cache "${3:-${CACHE:?set CACHE}}")
 fi
 export GIT_ALLOW_PROTOCOL='' IDF_COMPONENT_MANAGER=0 PIP_NO_INDEX=1

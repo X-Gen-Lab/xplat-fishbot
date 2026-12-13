@@ -10,7 +10,9 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from ci_impact import select, changes, verify
 from firmware import RECORD, development_stage, digest, files, identity
+from image_check import check_mobile_timers, qemu_cycle
 from layout import require
+from package import BROWSER_SCENARIOS, check_browser
 from ros_processes import confirmed, fresh_after, observe
 
 
@@ -52,7 +54,7 @@ def test_cache(root):
 
 
 def test_impact():
-    all_checks = {"host", "platform", "local", "microros", "sil", "ros", "agent"}
+    all_checks = {"host", "platform", "local", "microros", "sil", "ros", "agent", "web", "mobile", "hybrid"}
     for path in ("src/main.c", "project.json", "simulation/model.h", "config/product.json",
                  "components/motion/motion.c", ".github/workflows/ci.yml", "unclassified"):
         require(select(["docs/architecture.md", path]) == all_checks, path)
@@ -70,6 +72,51 @@ def reject(fn, *args):
     except ValueError:
         return
     raise AssertionError(f"expected rejection: {fn.__name__}")
+
+
+def test_virtual_supply():
+    rows = [f"fishbot: n={n} state=1 reason=0 disabled=1 commissioned=0 "
+            "local_manual=0 active_mask=1 input_mv=0 supply_ready=0" for n in [1, 101, 201]]
+    warning = "W (223) supply: ADC unavailable"
+    log = "\n".join([warning, *rows])
+    require(qemu_cycle(log) == 201, "valid virtual boot")
+    reject(qemu_cycle, "\n".join(rows))
+    reject(qemu_cycle, warning + "\n" + log)
+    reject(qemu_cycle, "W (222) supply: ADC release failed\n" + log)
+    reject(qemu_cycle, log.replace("active_mask=1", "active_mask=15", 1))
+    for original, wrong in (("input_mv=0", "input_mv=11700"), ("supply_ready=0", "supply_ready=1"),
+                            ("local_manual=0", "local_manual=1"), ("supply_ready=0", "")):
+        reject(qemu_cycle, log.replace(original, wrong, 1))
+    print("PASS virtual startup requires missing supply and inactive manual mode")
+
+
+def test_browser_receipt():
+    require(len(set(BROWSER_SCENARIOS)) == 18, "expected 18 distinct scenarios")
+    cases = [f"PASS {name}" for name in BROWSER_SCENARIOS]
+    summary = ["PASS 18 browser scenarios", "PASS mobile browser matrix"]
+    check_browser("\n".join(["npm run e2e", *cases, *summary]))
+    old = [line for line in cases if "62% ceiling" not in line]
+    require(len(old) == 16, "expected two speed checks")
+    reject(check_browser, "\n".join([*old, "PASS 16 browser scenarios", summary[-1]]))
+    reject(check_browser, "\n".join([*cases, "PASS 16 browser scenarios", summary[-1]]))
+    reject(check_browser, "\n".join([*cases, *summary, *summary]))
+    reject(check_browser, "\n".join([*cases, summary[0]]))
+    for i in range(len(cases)):
+        others = cases[:i] + cases[i+1:]
+        reject(check_browser, "\n".join([*others, *summary]))
+        reject(check_browser, "\n".join([*others, others[0], *summary]))
+    print("PASS browser receipt, missing or duplicate scenarios and stale totals")
+
+
+def test_mobile_timers():
+    settings = {"CONFIG_ESP_TIMER_TASK_AFFINITY=0x1", "CONFIG_ESP_TIMER_TASK_AFFINITY_CPU1=y",
+                "CONFIG_ESP_TIMER_ISR_AFFINITY_CPU1=y", "CONFIG_ESP_WIFI_TASK_PINNED_TO_CORE_0=y"}
+    check_mobile_timers(settings)
+    for item in settings:
+        reject(check_mobile_timers, settings - {item})
+    reject(check_mobile_timers, {item.replace("CPU1", "CPU0").replace("0x1", "0x0")
+                                 for item in settings})
+    print("PASS Mobile and Hybrid timer isolation, missing or CPU0 settings rejected")
 
 
 def test_feedback():
@@ -104,7 +151,7 @@ def test_feedback():
 
 
 def test_matrix():
-    full = {"host", "platform", "local", "microros", "sil", "ros", "agent"}
+    full = {"host", "platform", "local", "microros", "sil", "ros", "agent", "web", "mobile", "hybrid"}
     interface = {"host", "platform", "microros", "agent", "ros"}
     matrix = [
         (full, ["components/panel/include/fishbot/panel.h", "config/product.schema.json",
@@ -131,10 +178,15 @@ def test_matrix():
                         ("push", "deadbeef"*5), ("workflow_dispatch", "HEAD")):
         with patch.dict(os.environ, {"GITHUB_EVENT_NAME": event, "BASE": base, "GITHUB_REF": ""}):
             require(select(changes()) == full, event)
-    jobs = {k: {"result": "success"} for k in ("fast","host","platform","firmware","sil","ros","agent")}
+    jobs = {k: {"result": "success"} for k in ("fast","host","platform","firmware","sil","ros","agent","web")}
     flags = {k: "1" for k in jobs if k not in ("firmware", "fast")}
-    scope = jobs["fast"]["outputs"] = dict(flags, firmware='["local","microros"]')
+    scope = jobs["fast"]["outputs"] = dict(flags, firmware='["hybrid","local","microros","mobile"]')
     verify(jobs, True)
+    require(select(["clients/web/src/app.ts"]) == {"hybrid", "mobile", "web", "ros"}, "web impact")
+    require({"hybrid", "mobile", "microros"} <=
+            select(["integrations/microros/main/network.c"]), "network impact")
+    with patch.dict(scope, firmware='["local","microros"]'):
+        reject(verify, jobs, True)
     for name, job in jobs.items():
         reject(verify, {k: v for k, v in jobs.items() if k != name}, True)
         for status in ("cancelled", "failure", "skipped"):
@@ -158,5 +210,8 @@ if __name__ == "__main__":
         test_cache(Path(tmp))
     test_impact()
     test_matrix()
+    test_mobile_timers()
+    test_browser_receipt()
+    test_virtual_supply()
     test_feedback()
     print("PASS source refresh, cache integrity, tool/message invalidation and CI impact")

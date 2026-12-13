@@ -132,6 +132,38 @@ static void send(fb_rig_t* r, double vx) {
     r->m.has_drive = true;
 }
 
+/** \brief           An ARM ceiling never expands PI output or survives STOP. */
+static void duty_ceiling(void) {
+    fb_rig_t r;
+    start(&r, true);
+    r.m.has_enable = true;
+    r.m.enable = make(&r, r.c.idle_token, 0);
+    r.m.arm_duty_pct = 7;
+    step(&r);
+    assert(r.c.state == FB_ARMED && r.c.duty_limit == .07 && !r.writes);
+    r.m.arm_duty_pct = 25;
+    send(&r, .3);
+    step(&r);
+    assert(r.c.state == FB_RUN && r.c.duty_limit == .07 && r.writes == 4);
+    for (int i = 0; i < 4; ++i)
+        assert(fabs(r.c.duty[i]) == .07 && fabs(r.c.integral[i]) <= .07);
+    r.m.revoke = true;
+    step(&r);
+    assert(r.c.state == FB_STOP && r.c.disabled && r.c.duty_limit == .25);
+    start(&r, true);
+    r.m.enable = make(&r, r.c.idle_token, 0);
+    r.m.has_enable = true;
+    r.m.arm_duty_pct = 26;
+    step(&r);
+    assert(r.c.reason == FB_BAD_COMMAND && r.c.disabled && !r.writes);
+    start(&r, false);
+    r.m.enable = make(&r, r.c.idle_token, 0);
+    r.m.has_enable = true;
+    r.m.arm_duty_pct = 1;
+    step(&r);
+    assert(r.c.state == FB_IDLE && !r.c.arm_epoch && !r.writes);
+}
+
 /** \brief           Check command age, overflow and expiry equality. */
 static void windows(void) {
     fb_request_t r = {0};
@@ -147,6 +179,15 @@ static void windows(void) {
     assert(!fb_command_window(&r, 100, 100, 250, 0, UINT64_MAX));
     assert(fb_command_window(&r, 100, 5100, 10, 4000, 23000) &&
            r.deadline == 24000);
+    assert(fb_manual_drive_window(&r, 100, 500099) &&
+           r.source_age_us == 499999 && r.deadline == 500100);
+    assert(!fb_manual_drive_window(&r, 100, 500100) && !r.deadline);
+    assert(!fb_manual_drive_window(&r, 100, 99) && !r.deadline);
+    assert(!fb_manual_drive_window(&r, 0, 1) && !r.deadline);
+    assert(fb_manual_drive_window(&r, UINT64_MAX - 500000, UINT64_MAX - 1) &&
+           r.deadline == UINT64_MAX);
+    assert(!fb_manual_drive_window(&r, UINT64_MAX - 499999, UINT64_MAX - 1) &&
+           !r.deadline);
     puts("PASS T03 source age, uncertainty, overflow and exact TTL boundary");
 }
 
@@ -630,13 +671,393 @@ static void stall_budget(void) {
     puts("PASS observable stall budget with jitter and delayed zero writes");
 }
 
+/** \brief           Only a mobile owner can use the local manual profile. */
+static void local_manual(void) {
+    fb_rig_t r;
+    start(&r, false);
+    fb_calibration_t cfg = s_standard;
+    cfg.commissioned = false;
+    cfg.local_manual = true;
+    cfg.manual_min_mv = FB_SUPPLY_MIN_MV;
+    fb_control_init(&r.c, &cfg);
+    assert(r.c.state == FB_FAULT);
+    cfg.g.type = FB_MECANUM_X;
+    cfg.max_duty = 1;
+    cfg.channel_mask = 1;
+    fb_control_init(&r.c, &cfg);
+    assert(r.c.state == FB_FAULT);
+    cfg.channel_mask = 15;
+    cfg.manual_min_mv = 0;
+    fb_control_init(&r.c, &cfg);
+    assert(r.c.state == FB_FAULT && r.c.reason == FB_BAD_CONFIG);
+    cfg.manual_min_mv = FB_SUPPLY_MIN_MV;
+    fb_control_init(&r.c, &cfg);
+    wait_steps(&r, 12);
+    assert(r.c.state == FB_IDLE && !r.c.idle_token && !r.writes);
+    r.m.mobile = true;
+    r.f.supply_mv = 4870;
+    ++r.m.session;
+    r.m.revoke = true;
+    wait_steps(&r, 12);
+    assert(!r.c.idle_token && !r.writes);
+    r.f.supply_mv = 11700;
+    r.f.supply_ready = true;
+    ++r.m.session;
+    r.m.revoke = true;
+    wait_steps(&r, 12);
+    assert(r.c.idle_token && !r.c.cfg.commissioned && r.c.disabled);
+    r.m.arm_duty_pct = 100;
+    r.m.enable = make(&r, r.c.idle_token, 0);
+    r.m.has_enable = true;
+    step(&r);
+    assert(r.c.state == FB_ARMED && !r.writes && r.c.duty_limit == 1);
+    send(&r, .1);
+    step(&r);
+    assert(r.c.state == FB_RUN && r.writes == 4);
+    r.m.mobile = false;
+    send(&r, .1);
+    step(&r);
+    assert(!r.writes && r.c.disabled && !r.c.arm_epoch);
+    puts("PASS local manual permission follows the mobile mailbox owner");
+}
+
+/** \brief           Fixed responses with real 100 Hz supervision. */
+static void manual_start(fb_rig_t* r, unsigned limit) {
+    start(r, false);
+    fb_calibration_t cfg = s_standard;
+    cfg.commissioned = false;
+    cfg.local_manual = true;
+    cfg.manual_min_mv = FB_SUPPLY_MIN_MV;
+    cfg.g.type = FB_MECANUM_X;
+    cfg.kp = 2;
+    cfg.ki = 0;
+    cfg.max_duty = 1;
+    r->m.mobile = true;
+    r->f.supply_mv = 11700;
+    r->f.supply_ready = true;
+    fb_control_init(&r->c, &cfg);
+    wait_steps(r, 12);
+    r->m.arm_duty_pct = limit;
+    r->m.enable = make(r, r->c.idle_token, 0);
+    r->m.has_enable = true;
+    step(r);
+    assert(!r->writes && r->c.state == FB_ARMED);
+}
+
+/** \brief           Contradictory ready flags cannot authorize a low bus. */
+static void manual_power(void) {
+    fb_rig_t r;
+    manual_start(&r, 100);
+    r.f.supply_mv = FB_SUPPLY_MIN_MV;
+    send(&r, .1);
+    step(&r);
+    assert(r.c.state == FB_RUN && r.writes == 4);
+    --r.f.supply_mv;
+    send(&r, .1);
+    step(&r);
+    assert(r.f.supply_ready && r.c.disabled && !r.c.arm_epoch && !r.writes);
+    ++r.f.supply_mv;
+    step(&r);
+    assert(r.c.disabled && !r.c.arm_epoch && !r.writes);
+    puts("PASS local undervoltage overrides ready, no replay after recovery");
+}
+
+/** \brief           Five hundred milliseconds belongs only to manual DRIVE. */
+static void manual_deadline(void) {
+    fb_rig_t r;
+    manual_start(&r, 100);
+    send(&r, .1);
+    r.m.drive.deadline = r.f.end + 500000;
+    step(&r);
+    assert(r.c.state == FB_RUN && r.writes == 4);
+    wait_steps(&r, 49);
+    assert(r.c.state == FB_RUN && r.writes == 4);
+    step(&r);
+    assert(r.c.reason == FB_EXPIRED && r.c.disabled && !r.writes);
+    manual_start(&r, 100);
+    send(&r, .1);
+    r.m.drive.deadline = r.f.end + 500001;
+    step(&r);
+    assert(r.c.reason == FB_BAD_COMMAND && !r.writes);
+    manual_start(&r, 100);
+    wait_steps(&r, 2);
+    send(&r, .1);
+    r.m.drive.source_age_us = 10000;
+    r.m.drive.deadline = r.f.end + 490001;
+    step(&r);
+    assert(r.c.reason == FB_BAD_COMMAND && !r.writes);
+    arm(&r);
+    send(&r, .1);
+    r.m.drive.deadline = r.f.end + 250001;
+    step(&r);
+    assert(r.c.reason == FB_BAD_COMMAND && !r.writes);
+    puts("PASS manual DRIVE 490/500ms, overlength, source age and isolation");
+}
+
+/** \brief           Neutral retains authority but never extends a stale drive.
+ */
+static void manual_neutral(void) {
+    fb_rig_t r;
+    manual_start(&r, 100);
+    uint64_t epoch = r.c.arm_epoch;
+    send(&r, .2);
+    step(&r);
+    assert(r.writes == 4 && r.c.target[0] > 0);
+    for (unsigned n = 0; n < 610; ++n) {
+        send(&r, 0);
+        step(&r);
+        assert(r.c.state == FB_RUN && r.c.arm_epoch == epoch && r.c.disabled &&
+               !r.writes && !r.c.write_mask && !r.c.target[0] && !r.c.duty[0]);
+    }
+    send(&r, .2);
+    step(&r);
+    assert(r.writes == 4 && r.c.target[0] > 0 && r.c.arm_epoch == epoch);
+    send(&r, 0);
+    step(&r);
+    wait_steps(&r, FB_MAX_TTL_US / FB_PERIOD_US);
+    assert(r.c.disabled && !r.c.arm_epoch && r.c.reason == FB_EXPIRED);
+    puts("PASS manual neutral, same epoch restart, deadline after heartbeat "
+         "loss");
+}
+
+/** \brief           Quantized PWM, continuous elapsed time and wheel locality.
+ */
+static void manual_stall(void) {
+    fb_rig_t r;
+    manual_start(&r, 100);
+    for (unsigned k = 0; k < 450; ++k) {
+        send(&r, k < 220 ? .25 : .2509);
+        step(&r);
+        assert(r.c.state == FB_RUN && !r.c.high_us[0] &&
+               (unsigned)(fabs(r.c.duty[0]) * 500) == 250);
+    }
+    for (int j = 0; j < 2; ++j) {
+        for (int k = 0; k < 200; ++k) {
+            send(&r, .251);
+            step(&r);
+            assert(r.c.state == FB_RUN &&
+                   r.c.high_us[0] == (unsigned)k * 10000);
+        }
+        if (!j) {
+            /* Reset with one sample below threshold before two seconds. */
+            for (int i = 0; i < 4; ++i)
+                r.f.count[i] += r.c.cfg.encoder_sign[i];
+            send(&r, .25);
+            step(&r);
+            assert(r.c.state == FB_RUN && !r.c.high_us[0]);
+        }
+    }
+    for (int i = 0; i < 4; ++i)
+        if (i != 1)
+            r.f.count[i] += r.c.cfg.encoder_sign[i];
+    send(&r, .251);
+    step(&r);
+    assert(r.c.state == FB_FAULT && r.c.reason == FB_STALLED &&
+           r.c.failed_wheel == 2 && r.c.stall.driven_us == 2000000 &&
+           r.c.stall.supply_mv == 11700 && r.c.disabled && !r.writes);
+    step(&r);
+    assert(r.c.stall.driven_us == 2000000 && !r.c.high_us[1]);
+    manual_start(&r, 100);
+    for (unsigned k = 0; k < 370; ++k) {
+        send(&r, k == 167 ? -.25 : -.3);
+        step(&r);
+        assert(r.c.high_us[0] == (k < 167    ? k
+                                  : k <= 168 ? 0
+                                             : k - 168) *
+                                     10000);
+        if (k == 367)
+            break;
+        assert(r.c.state == FB_RUN);
+    }
+    r.f.supply_ready = false;
+    send(&r, -.3);
+    step(&r);
+    assert(r.c.disabled && !r.writes && !r.c.arm_epoch && !r.c.faults);
+    manual_start(&r, 17);
+    r.c.cfg.ff_offset = .2;
+    r.c.cfg.ff_blend_mps = .02;
+    r.c.cfg.ff_quadratic = 1;
+    for (unsigned k = 0; k < 250; ++k) {
+        send(&r, .03);
+        step(&r);
+        assert(r.c.state == FB_RUN && fabs(r.c.duty[0]) <= .17);
+    }
+    assert(fabs(r.c.duty[0]) == .17);
+    ++r.f.count[0];
+    send(&r, .03);
+    step(&r);
+    assert(fabs(r.c.duty[0]) == .17 && fabs(r.c.duty[1]) == .17);
+    puts("PASS manual 250/251 ticks, exact 2s, independent reset, "
+         "feedforward cap and power loss");
+}
+
+/** \brief           Symmetric compensation, no jump at zero or retune. */
+static void feedforward_test(void) {
+    fb_rig_t r;
+    for (int sign = -1; sign <= 1; sign += 2) {
+        manual_start(&r, 100);
+        r.c.cfg.ff_offset = .2;
+        r.c.cfg.ff_blend_mps = .02;
+        r.c.cfg.ff_quadratic = 1.;
+        send(&r, sign * .001);
+        step(&r);
+        assert(fabs(r.c.duty[1] - sign * .012001) < 1e-10);
+        send(&r, sign * .08);
+        step(&r);
+        double before = r.c.duty[1];
+        assert(fabs(before - sign * .3664) < 1e-10);
+        assert(fb_control_retune(&r.c, 1.5, 0));
+        send(&r, sign * .08);
+        step(&r);
+        assert(fabs(before - r.c.duty[1]) < 1e-10);
+        send(&r, 0);
+        step(&r);
+        assert(!r.c.duty[1] && !r.c.integral[1]);
+        r.m.revoke = true;
+        step(&r);
+        assert(r.c.disabled && !r.c.arm_epoch);
+    }
+    fb_calibration_t cfg = s_standard;
+    cfg.ff_offset = .1;
+    cfg.ff_blend_mps = .01;
+    fb_control_init(&r.c, &cfg);
+    assert(r.c.reason == FB_BAD_CONFIG);
+    cfg = r.c.cfg;
+    cfg.g.type = FB_MECANUM_X;
+    cfg.commissioned = false;
+    cfg.local_manual = true;
+    cfg.manual_min_mv = FB_SUPPLY_MIN_MV;
+    cfg.ff_quadratic = 100;
+    fb_control_init(&r.c, &cfg);
+    assert(r.c.reason == FB_BAD_CONFIG);
+    puts("PASS continuous manual feedforward, retune, zero and profile guard");
+}
+
+/** \brief           Local gains are complete and owned by one ARM epoch. */
+static void pid_test(void) {
+    fb_rig_t r;
+    const fb_pid_t p[] = {{0, 0, 0},   {50, 0, 0},    {400, 1600, 30},
+                          {0, 100, 1}, {401, 100, 1}, {50, 1601, 0},
+                          {50, 1, 31}, {49, 0, 1}};
+    for (unsigned j = 0; j < sizeof p / sizeof p[0]; ++j) {
+        start(&r, false);
+        fb_calibration_t g = s_standard;
+        g.local_manual = true;
+        g.manual_min_mv = FB_SUPPLY_MIN_MV;
+        g.commissioned = false;
+        g.g.type = FB_MECANUM_X;
+        g.manual_pid = (fb_pid_t){360, 1200, 10};
+        g.max_duty = 1;
+        g.ff_offset = .222;
+        g.ff_blend_mps = .02;
+        g.ff_quadratic = 1;
+        r.m.mobile = true;
+        r.f.supply_ready = true;
+        r.f.supply_mv = 11600;
+        fb_control_init(&r.c, &g);
+        wait_steps(&r, 12);
+        r.m.arm_pid = p[j];
+        r.m.arm_duty_pct = 50;
+        r.m.enable = make(&r, r.c.idle_token, 0);
+        r.m.has_enable = true;
+        step(&r);
+        assert(!r.writes && !r.c.filtered[0] && !r.c.slope[0]);
+        if (j >= 3) {
+            assert(!r.c.arm_epoch && r.c.reason == FB_BAD_COMMAND);
+            continue;
+        }
+        assert(r.c.state == FB_ARMED && !fb_control_retune(&r.c, 1, 2));
+        fb_pid_t active = j ? p[j] : g.manual_pid;
+        r.m.arm_pid = p[1];
+        send(&r, .1);
+        step(&r);
+        assert(r.c.pid.kp100 == active.kp100 && r.c.pid.ki100 == active.ki100 &&
+               r.c.pid.kd1000 == active.kd1000 && !r.c.slope[0]);
+        assert(fabs(r.c.duty[0]) <= .50 && r.c.duty[0] < 0);
+        r.f.count[0] += 4;
+        send(&r, .1);
+        step(&r);
+        assert(fabs(r.c.measured[0] - .04) < 1e-9 && r.c.slope[0] > 0 &&
+               r.c.filtered[0] < r.c.measured[0] && !r.c.slope[1]);
+        send(&r, 0);
+        step(&r);
+        assert(!r.c.filtered[0] && !r.c.slope[0] && !r.c.duty[0]);
+        r.m.revoke = true;
+        step(&r);
+        assert(!r.c.pid.kp100 && r.c.disabled && !r.c.arm_epoch);
+    }
+    start(&r, true);
+    r.m.has_enable = true;
+    r.m.arm_pid = p[1];
+    r.m.enable = make(&r, r.c.idle_token, 0);
+    step(&r);
+    assert(r.c.reason == FB_BAD_COMMAND && !r.c.arm_epoch);
+    puts("PASS local PID bounds, epoch, raw feedback, zero, release and "
+         "isolation");
+}
+
+/** \brief           Verify D on feedback with sufficient PWM headroom. */
+static void damping(void) {
+    for (int sign = -1; sign <= 1; sign += 2) {
+        for (unsigned d = 0; d <= 30; d += 10) {
+            fb_rig_t r;
+            start(&r, false);
+            fb_calibration_t g = s_standard;
+            g.commissioned = false;
+            g.local_manual = true;
+            g.manual_min_mv = FB_SUPPLY_MIN_MV;
+            g.g.type = FB_MECANUM_X;
+            g.manual_pid = (fb_pid_t){360, 1200, 10};
+            g.max_duty = 1;
+            g.ff_offset = .222;
+            g.ff_blend_mps = .02;
+            g.ff_quadratic = 1;
+            r.m.mobile = r.f.supply_ready = true;
+            r.f.supply_mv = 11600;
+            fb_control_init(&r.c, &g);
+            wait_steps(&r, 12);
+            r.m.arm_pid = (fb_pid_t){360, 1200, d};
+            r.m.arm_duty_pct = 100;
+            r.m.enable = make(&r, r.c.idle_token, 0);
+            r.m.has_enable = true;
+            step(&r);
+            send(&r, sign * .1);
+            step(&r);
+            for (int i = 0; i < 4; i++) {
+                assert(!r.c.slope[i] &&
+                       fabs(r.c.duty[i] * g.motor_sign[i] * sign - .604) <
+                           1e-10);
+                r.f.count[i] += g.encoder_sign[i] * sign * 4;
+            }
+            send(&r, sign * .1);
+            step(&r);
+            double want = .5501384615384615 - d * .001 * .3846153846153846;
+            for (int i = 0; i < 4; i++) {
+                assert(fabs(r.c.slope[i] * sign - .3846153846153846) < 1e-10);
+                assert(fabs(r.c.duty[i] * g.motor_sign[i] * sign - want) <
+                       1e-10);
+            }
+        }
+    }
+    puts("PASS local PID unsaturated D, both signs, all four outputs");
+}
+
 /** \brief           Exercise command age, output gates and feedback limits. */
 int main(void) {
+    local_manual();
+    manual_power();
+    manual_deadline();
+    manual_neutral();
+    manual_stall();
+    pid_test();
+    damping();
+    feedforward_test();
     stall_budget();
     shutdown_history();
     quiet_feedback();
     wrap();
     windows();
+    duty_ceiling();
     permission();
     failures();
     monotonic();

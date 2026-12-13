@@ -95,6 +95,10 @@ def inspect_tree(root=ROOT):
                     }, f"domain include: {file} -> {header}")
             else:
                 for header in deps_in_code:
+                    if name == "fishbot.board" and header in {
+                            "esp_adc/adc_oneshot.h", "esp_adc/adc_cali.h",
+                            "esp_adc/adc_cali_scheme.h"}:
+                        continue
                     require("/" not in header or header.startswith(
                             ("driver/", "freertos/", "fishbot/", "soc/")),
                             f"foreign include: {header}")
@@ -122,6 +126,22 @@ def inspect_tree(root=ROOT):
     for path in comm.glob("*.[ch]"):
         require(not any(h.startswith(("driver/", "fishbot/", "../", "mailbox.h", "profile.h"))
                         for h in includes(load(path))), f"communication accesses I/O: {path}")
+    mobile = root / "integrations/mobile"
+    from mobile_assets import MOBILE_SOURCES, MOBILE_HEADERS
+    require({p.name for p in mobile.glob("*.[ch]")} ==
+            set(MOBILE_SOURCES + MOBILE_HEADERS) | {"host.c", "host.h"},
+            "unexpected mobile integration source")
+    for name in MOBILE_SOURCES + MOBILE_HEADERS:
+        headers = includes(load(mobile / name))
+        require(not any(h.startswith(("driver/", "fishbot/", "../", "mailbox.h", "plant.h",
+                                      "control_loop.h", "esp_idf/")) for h in headers),
+                "mobile accesses hardware or private mailbox")
+        if not name.startswith("esp_"):
+            require(not any(h.startswith(("esp_", "freertos/", "lwip/", "nvs", "rcl/"))
+                            for h in headers), "SDK leakage into mobile service")
+    version = modules["fishbot.app"]["version"]
+    require(('\\"firmware\\":\\"' + version + '\\"') in load(mobile / "mobile.c"),
+            "mobile firmware version mismatch")
     return modules
 
 

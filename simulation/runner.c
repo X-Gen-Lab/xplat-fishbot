@@ -106,7 +106,7 @@ int main(void) {
             for (int k = 0; k < 4; ++k) {
                 double value = group[j][k];
                 if (!isfinite(value) ||
-                    (j >= 2 && fabs(value) > c->cfg.max_duty + 1e-10) ||
+                    (j >= 2 && fabs(value) > c->duty_limit + 1e-10) ||
                     (j == 3 && c->disabled && value))
                     return 4;
                 printf(",%.10g", value);

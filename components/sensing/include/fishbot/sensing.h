@@ -22,8 +22,13 @@ enum {
     FB_NOT_READY
 };
 typedef enum { FB_UNKNOWN_IMU, FB_MPU6050, FB_LSM6DS3TR_C } fb_imu_kind_t;
+/* Local 3S product admission, not a state-of-charge estimate. */
+enum { FB_SUPPLY_MIN_MV = 9000, FB_SUPPLY_STALE_US = 60000 };
 typedef struct {
     uint64_t imu_us, sonar_us;
+    uint64_t supply_us;
+    uint32_t supply_mv; /* Board input estimate. Zero when unknown. */
+    bool supply_ready;
     uint32_t imu_seq, sonar_seq;
     uint8_t imu_status, sonar_status;
     bool led_failed;

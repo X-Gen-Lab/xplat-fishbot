@@ -47,6 +47,10 @@
       {
         "owner": "sonar.echo",
         "resource": "gpio.GPIO47"
+      },
+      {
+        "owner": "supply.sense",
+        "resource": "gpio.GPIO14"
       }
     ]
   }

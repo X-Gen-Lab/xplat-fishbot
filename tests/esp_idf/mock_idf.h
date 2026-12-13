@@ -53,17 +53,19 @@ int allocate(const void*, int**);
 int release(int*);
 int operation(int*, ...);
 int mock_pin(int, int);
+int mock_compare(int*, unsigned);
+int mock_level(int*, int, bool);
 int read_count(int*, int*);
 int64_t esp_timer_get_time(void);
-#define esp_rom_delay_us(n)                         ((void)(n))
-#define MCPWM_GEN_TIMER_EVENT_ACTION(a, b, c)       1
-#define MCPWM_GEN_COMPARE_EVENT_ACTION(a, b, c)     2
-#define pcnt_new_unit                               allocate
-#define pcnt_new_channel(parent, config, out)       allocate(config, out)
-#define pcnt_del_unit                               release
-#define pcnt_del_channel                            release
-#define mcpwm_new_operator                          allocate
-#define mcpwm_new_timer                             allocate
+void esp_rom_delay_us(unsigned us);
+#define MCPWM_GEN_TIMER_EVENT_ACTION(a, b, c)   1
+#define MCPWM_GEN_COMPARE_EVENT_ACTION(a, b, c) 2
+#define pcnt_new_unit                           allocate
+#define pcnt_new_channel(parent, config, out)   allocate(config, out)
+#define pcnt_del_unit                           release
+#define pcnt_del_channel                        release
+#define mcpwm_new_operator                      allocate
+int mcpwm_new_timer(const mcpwm_timer_config_t*, int**);
 #define mcpwm_new_comparator(parent, config, out)   allocate(config, out)
 #define mcpwm_new_generator(parent, config, out)    allocate(config, out)
 #define mcpwm_del_timer                             release
@@ -80,10 +82,10 @@ int64_t esp_timer_get_time(void);
 #define pcnt_unit_start                             operation
 #define pcnt_unit_stop                              operation
 #define pcnt_unit_disable                           operation
-#define mcpwm_generator_set_force_level             operation
+#define mcpwm_generator_set_force_level             mock_level
 #define mcpwm_generator_set_action_on_timer_event   operation
 #define mcpwm_generator_set_action_on_compare_event operation
-#define mcpwm_comparator_set_compare_value          operation
+#define mcpwm_comparator_set_compare_value          mock_compare
 #define mcpwm_operator_connect_timer                operation
 #define mcpwm_timer_enable                          operation
 #define mcpwm_timer_start_stop                      operation

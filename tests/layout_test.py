@@ -47,8 +47,15 @@ def test(root):
          "indirect include"),
         ("ports/esp_idf/drive.c", "#include", '#include "app.h"\n#include',
          "port depends"),
+        ("src/app/control_loop.c", "#include",
+         '#include "esp_adc/adc_oneshot.h"\n#include', "foreign include"),
         ("integrations/microros/main/session.c", "#include",
          '#include "driver/gpio.h"\n#include', "communication accesses"),
+        ("integrations/mobile/mobile.c", "#include",
+         '#include "driver/gpio.h"\n#include', "mobile accesses"),
+        ("integrations/mobile/codec.c", "#include",
+         '#include "freertos/task.h"\n#include', "SDK leakage"),
+        ("src/component.json", '"4.0.0"', '"0.0.0"', "version mismatch"),
         ("ports/esp_idf/provider.json", '"private"', '"include"', "private board pins"),
     ]
     for path, old, new, reason in cases:

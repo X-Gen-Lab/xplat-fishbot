@@ -20,7 +20,10 @@ def virtual_navigation():
     # Use the installed Humble plugins and lifecycle list, with virtual model limits.
     from nav2_common.launch import RewrittenYaml
     params = Path(share('nav2_bringup')) / 'params/nav2_params.yaml'
-    overrides = {'max_vel_x': '0.10', 'max_speed_xy': '0.10', 'max_vel_theta': '0.60',
+    # Humble's default 20 ms action RPC budget is shorter than one
+    # FollowPath tick (20 Hz). Allow two ticks for child cancellation. The
+    # bridge sends revoke independently before waiting for any action RPC.
+    overrides = {'default_server_timeout': '100', 'max_vel_x': '0.10', 'max_speed_xy': '0.10', 'max_vel_theta': '0.60',
                  'xy_goal_tolerance': '0.12', 'required_movement_radius': '0.08',
                  'trans_stopped_velocity': '0.02', 'robot_radius': '0.26',
                  'base_frame_id': 'base_link', 'robot_base_frame': 'base_link'}
@@ -57,7 +60,8 @@ def setup(ctx):
     if mode in ('mapping', 'navigation'):
         model = ElementTree.parse(urdf).getroot()
         if (not calibrated or not value('model') or urdf.name in ('reference.urdf', 'simulation.urdf')
-                or model.get('name') in ('fishbot_v3_reference', 'fishbot_v3_simulation')):
+                or model.get('name') in ('fishbot_v3_reference', 'fishbot_v3_simulation',
+                                         'fishbot_v4_reference', 'fishbot_v4_simulation')):
             raise ValueError('Mapping and navigation require measured extrinsics and calibrated:=true')
     nav = mode == 'navigation' or stack == 'navigation'
     actions = [

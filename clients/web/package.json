@@ -1,0 +1,18 @@
+{
+  "name": "fishbot-mobile",
+  "version": "4.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": "24.14.1", "npm": "11.11.0" },
+  "packageManager": "npm@11.11.0",
+  "scripts": {
+    "check": "tsc --noEmit && node --test tests/model.test.mjs",
+    "build": "npm run check && node build.mjs",
+    "e2e": "node tests/browser.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.27.3",
+    "playwright": "1.58.2",
+    "typescript": "5.9.3"
+  }
+}

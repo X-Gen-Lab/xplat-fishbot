@@ -275,3 +275,114 @@ for shift in (755621, -251874):
     assert node.revoking and node.permits[-1].issued_us == clock
     b.utc = before
 print('PASS physical UTC discontinuities revoke, simulated source and watchdog stay monotonic')
+
+
+def mobile(nav=False):
+    """Use real fixed messages and the same control admission as the DDS callbacks."""
+    global clock
+    fresh()
+    node.source = None
+    node.frames.clear()
+    node.request = 0
+    node.virtual = True
+    node.state.sample_us = node.scan_at = node.map_at = clock
+    node.state.request_id = 0
+    node.nav_ready = node.state.odom_valid = True
+    node.permits.clear()
+    ask = b.Permit(session_id=45, request_id=108, issued_us=clock, idle_token=85, enable=True)
+    node.mobile_permit(ask, nav)
+    assert node.source == ('mobile_nav' if nav else 'mobile') and node.permits == [ask]
+    node.mobile_permit(ask, nav)
+    node.mobile_permit(ask, not nav)
+    assert node.permits == [ask]
+    clock += 10000
+    node.feedback(b.Feedback(state=2, session_id=45, cycle=2, sample_us=clock, request_id=108,
+                             commissioned=True, arm_epoch=77, odom_valid=True, pose_cov=COV,
+                             twist_cov=COV, disabled=True, imu_status=1, sonar_status=1))
+    assert node.epoch == 77
+    return ask
+
+
+def manual(sequence, issued, epoch=77):
+    return b.DriveCommand(session_id=45, seq=sequence, arm_epoch=epoch,
+                          issued_us=issued, ttl_ms=150, vx=.07)
+
+
+mobile()
+clock += 100
+node.mobile_drive(manual(1, clock))
+clock += 10000
+node.mobile_drive(manual(2, clock))
+clock += 10000
+latest = manual(3, clock)
+node.mobile_drive(latest)
+clock += 29999
+node.forward_mobile()
+assert [m.seq for m in node.drives] == [1]
+clock += 1
+node.forward_mobile()
+assert [m.seq for m in node.drives] == [1, 3] and node.drives[-1] == latest
+node.mobile_drive(latest)
+assert node.revoking and not node.mobile_queued
+mobile()
+node.mobile_drive(manual(1, clock, 78))
+assert node.revoking and not node.drives
+mobile()
+node.mobile_drive(manual(1, clock-150000))
+assert node.revoking and not node.drives
+mobile()
+node.mobile_drive(manual(1, clock))
+node.mobile_drive(manual(2, clock))
+node.stop()
+clock += 100000
+node.forward_mobile()
+assert [m.seq for m in node.drives] == [1]
+print('PASS ROS mobile latest-only dispatch at 50 ms, expiry, duplicate and revoke races')
+
+goal = mobile(True)
+clock += 5000
+node.command('nav', b.Twist())
+assert not node.frames and not node.drives
+goal.issued_us = clock
+node.activate(goal)
+node.pulse(goal)
+clock += 1000
+move = b.Twist()
+move.linear.x = .1
+node.command('nav', move)
+node.tick()
+assert len(node.drives) == 1 and node.drives[0].vx == .1 and node.drives[0].ttl_ms == 150
+node.command('teleop', b.Twist())
+assert node.revoking and node.nav_guard and node.source is None
+clock += 20000
+node.feedback(b.Feedback(state=1, session_id=45, cycle=3, sample_us=clock, idle_token=86,
+                         commissioned=True, request_id=108, disabled=True))
+assert not node.revoking
+node.command('teleop', b.Twist())
+assert not node.enable(b.SetBool.Request(data=True), b.SetBool.Response()).success
+node.mobile_permit(b.Permit(session_id=44, request_id=108), True)
+assert node.nav_guard
+node.mobile_permit(b.Permit(session_id=45, request_id=108), True)
+assert node.nav_guard is None
+node.pulse(goal)
+assert node.source is None
+goal = mobile(True)
+clock += 140000
+node.tick()
+assert node.revoking and not node.drives and node.nav_guard
+print('PASS ROS mobile navigation waits for action, loss at 150 ms, wrong-session cleanup rejected')
+
+fresh()
+before = node.state
+feedback(delay=11000, odom=True)
+assert node.revoking and node.state is before and not node.odom
+print('PASS ROS higher cycle with an older timestamp cannot publish odometry or retain permission')
+
+mobile()
+# The Web gateway received the same ARMED sample first. Its new, matching
+# drive was issued before the second reader finished dispatching that sample.
+node.pending += 1120
+clock += 2000
+node.mobile_drive(manual(1, node.arm_mark + 614))
+assert not node.revoking and len(node.drives) == 1
+print('PASS ROS independently delivered ARMED feedback uses the shared acquisition stamp')

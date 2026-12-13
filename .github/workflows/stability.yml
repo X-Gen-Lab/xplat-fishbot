@@ -1,0 +1,25 @@
+name: FishBot 24h qualification
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  endurance:
+    runs-on: [self-hosted, linux, x64, fishbot-endurance]
+    timeout-minutes: 1500
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Record continuous real time and resource observations
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git rev-parse HEAD > "$RUNNER_TEMP/soak.log"
+          bash scripts/mobile.sh --test --only-stability --seconds 86400 --reconnect 1000 2>&1 | tee -a "$RUNNER_TEMP/soak.log"
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: stability-${{ github.sha }}
+          path: ${{ runner.temp }}/soak.log
+          if-no-files-found: error

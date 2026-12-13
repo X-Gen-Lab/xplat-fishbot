@@ -176,8 +176,13 @@ static const char* permit(const fb_view_t* v) {
         return i->disabled ? "NO PERMIT / SW OFF" : "NO PERMIT / CHECK";
     if (i->state == FB_ARMED)
         return i->disabled ? "ARMED / SW OFF" : "ARMED / CHECK";
-    return i->state == FB_RUN && !i->disabled ? "RUN / PERMITTED"
-                                              : "CHECK STATE";
+    if (i->state == FB_RUN && !i->off_failed) {
+        if (!i->disabled)
+            return "RUN / PERMITTED";
+        if (!i->write_mask)
+            return "RUN / SW OFF";
+    }
+    return "CHECK STATE";
 }
 
 /** \brief           Draw a top view with the forward axis pointing up. */
@@ -312,6 +317,29 @@ static void link_page(fb_frame_t f, const fb_view_t* v) {
     const fb_panel_input_t* i = v->input;
     const fb_link_t* l = &i->link;
     bool local = l->state == FB_LINK_LOCAL;
+    if (i->web.available) {
+        if (i->web.pin) {
+            char digits[12];
+            snprintf(digits, sizeof digits, "%lu", (unsigned long)i->web.pin);
+            header(f, "LOCAL AP", "PIN");
+            center(f, 15, i->web.address, 1);
+            center(f, 28, digits, 2);
+            stripe(f, 51, "MANUAL / UNCAL");
+            return;
+        }
+        header(f, i->web.ap ? "WIFI AP" : "WIFI STA",
+               i->web.secure ? "HTTPS" : "DEV HTTP");
+        center(f, 15, i->web.name, 1);
+        stripe(f, 26, i->web.address[0] ? i->web.address : "OFFLINE");
+        if (local || i->web.ap)
+            center(f, 40, "WEB ONLY", 1);
+        else {
+            text(f, 1, 40, "ROS");
+            right(f, 40, link_name(v));
+        }
+        center(f, 54, "OBSERVE ONLY", 1);
+        return;
+    }
     header(f, "LINK", local ? "LOCAL" : "MICRO ROS");
     if (local) {
         center(f, 16, "ON BOARD", 1);

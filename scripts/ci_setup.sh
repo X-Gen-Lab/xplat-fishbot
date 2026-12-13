@@ -4,9 +4,9 @@ set -euo pipefail
 : "${RUNNER_TEMP:?}" "${GITHUB_ENV:?}" "${GITHUB_PATH:?}"
 cache="$HOME/.cache/fishbot"
 mkdir -p "$cache"
-kind=${1:?platform, local, microros, ros, agent, or package}
+kind=${1:?platform, local, mobile, microros, hybrid, ros, agent, or package}
 
-if [[ $kind = platform || $kind = local || $kind = microros || $kind = package ]]; then
+if [[ $kind = platform || $kind = local || $kind = microros || $kind = mobile || $kind = hybrid || $kind = package ]]; then
     xplat="$RUNNER_TEMP/xplat"
     revision=$(python3 -c 'import json;print(json.load(open("dependencies/xplat.lock.json"))["revision"])')
     git init -q "$xplat"
@@ -17,14 +17,14 @@ if [[ $kind = platform || $kind = local || $kind = microros || $kind = package ]
     if [[ $kind = platform ]]; then exit 0; fi
 fi
 
-if [[ $kind != local ]]; then
+if [[ $kind != local && $kind != mobile ]]; then
     deb="$RUNNER_TEMP/ros2-apt-source.deb"
     curl -fsSL --retry 3 -o "$deb" \
         https://github.com/ros-infrastructure/ros-apt-source/releases/download/1.2.0/ros2-apt-source_1.2.0.jammy_all.deb
     echo "767884cf4ed03116b9d64438930a832ed854147ae435279a7924dfdf60f94433  $deb" | sha256sum -c
     sudo dpkg -i "$deb"
     sudo apt-get update -qq
-    packages=(build-essential cmake python3-colcon-common-extensions python3-empy python3-lark python3-numpy
+    packages=(build-essential cmake python3-colcon-common-extensions python3-empy python3-lark python3-numpy python3-pip
               python3-catkin-pkg-modules python3-jsonschema python3-yaml python3-setuptools
               ros-humble-ros-base ros-humble-rosidl-default-generators)
     if [[ $kind = ros ]]; then
@@ -44,6 +44,11 @@ if [[ $kind != local ]]; then
     if [[ $kind = agent ]]; then exit 0; fi
 else
     sudo apt-get update -qq
+fi
+
+if [[ $kind = mobile || $kind = hybrid || $kind = package ]]; then
+    python3 -B scripts/restore.py "$cache/ros" --fetch --mdns
+    echo "CACHE=$cache/ros" >> "$GITHUB_ENV"
 fi
 
 sudo apt-get install -y --no-install-recommends cmake ninja-build \
