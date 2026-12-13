@@ -51,8 +51,13 @@ async function open(browser, name, target, width=390, height=844) {
     };
     const arm = async () => {
         await stop();
-        // Residual ticks can restart the controller's 100 ms stationary window.
-        await wait(250);
+        // An individual residual tick can restart the stationary window.
+        // Require a continuous run of fresh, parked telemetry before a single tap.
+        await until(() => {
+            const recent = frames.slice(-5);
+            return recent.length === 5 && recent.every(f => f.fresh && f.state==='IDLE'
+                && f.stationary && f.disabled && f.owner==='NONE' && !f.arm_epoch);
+        },'continuous stationary feedback before claiming');
         await page.getByRole('button',{name:'申请控制权',exact:true}).tap();
         await page.getByRole('button',{name:'申请运动许可',exact:true}).tap();
         await page.locator('#stick[aria-disabled=false]').waitFor();
@@ -72,7 +77,10 @@ async function drive(browser,name) {
         return {x:r.x+r.width/2,y:r.y+r.height/2,r:r.width/2};
     };
     await until(() => page.locator('#rtt').innerText().then(s => !s.startsWith('—')),'TIME_SYNC');
+    assert.equal(await page.locator('[data-model=omni]').getAttribute('aria-pressed'),'true');
     await snap('portrait');
+    await tap('[data-model=diff]');
+    assert.equal(await page.locator('[data-model=diff]').getAttribute('aria-pressed'),'true');
     for (const [width,height] of [[844,390],[320,568],[390,844]]) {
         await page.setViewportSize({width,height});
         await wait(120);
@@ -128,7 +136,9 @@ async function drive(browser,name) {
         ok('WebKit touch release and continuous pointer');
     }
     assert.ok(sent.some(m=>m.type==='RELEASE'));
+    assert.equal(await page.locator('[data-model=diff]').getAttribute('aria-pressed'),'true');
     await tap('[data-model="omni"]');
+    assert.equal(await page.locator('[data-model=omni]').getAttribute('aria-pressed'),'true');
     await tap('[data-ratio="0.6"]');
     await arm();
     await page.mouse.move(a.x-.9*a.r,a.y); await page.mouse.down();
@@ -240,6 +250,7 @@ async function modes(browser) {
     if (env.FISHBOT_DIFF_URL) {
         const a=await open(browser,'differential',env.FISHBOT_DIFF_URL);
         assert.ok(await a.page.locator('[data-model=omni]').isDisabled());
+        assert.equal(await a.page.locator('[data-model=diff]').getAttribute('aria-pressed'),'true');
         await a.arm();
         const r=await a.page.locator('#stick').boundingBox();
         await a.page.mouse.move(r.x+r.width*.28,r.y+r.height*.16);

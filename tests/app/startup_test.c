@@ -15,6 +15,7 @@
 #include "mock_sdk.h"
 #include <setjmp.h>
 #include <stdarg.h>
+#include <stdio.h>
 #include <string.h>
 
 void app_main(void);
@@ -26,6 +27,7 @@ static const char* s_case;
 static jmp_buf s_yield;
 static uint64_t s_now = 500000;
 static unsigned s_first_reports;
+static unsigned s_geometry_reports, s_encoder_reports;
 static unsigned s_opens, s_closes, s_releases, s_off, s_logs;
 static unsigned s_deletes, s_wakes, s_notifies, s_queue_releases;
 static bool s_in_worker, s_started, s_ros, s_timer_leak_reported;
@@ -42,6 +44,23 @@ static bool fail(const char* name) {
 void fb_test_log(const char* tag, const char* format, ...) {
     assert(!s_in_worker && tag && format);
     ++s_logs;
+    if (!strcmp(tag, "geometry") || !strcmp(tag, "encoders")) {
+        char line[128];
+        va_list args;
+        va_start(args, format);
+        int size = vsnprintf(line, sizeof line, format, args);
+        va_end(args);
+        assert(size > 0 && (unsigned)size < sizeof line);
+        if (!strcmp(tag, "geometry")) {
+            assert(!strcmp(line, "nominal=mecanum_x track_mm=177 base_mm=216 "
+                                 "step_nm=76159 verified=0"));
+            ++s_geometry_reports;
+        } else {
+            assert(!strcmp(line, "n=2 counts=17,100,2147483648,4294967295 "
+                                 "writes=0"));
+            ++s_encoder_reports;
+        }
+    }
     if (fail("cycle-wrap") && strstr(format, "first=%lu")) {
         va_list args;
         va_start(args, format);
@@ -85,7 +104,10 @@ void fb_drive_sample(fb_feedback_t* sample) {
     sample->start = s_now;
     sample->end = s_now + 20;
     s_now += 30;
+    sample->count[0] = 17;
     sample->count[1] = 100;
+    sample->count[2] = UINT32_C(2147483648);
+    sample->count[3] = UINT32_MAX;
     sample->valid =
         fail("partial") || (fail("cycle-wrap") && s_wakes == 2) ? 13 : 15;
 }
@@ -336,6 +358,7 @@ static void check_worker(void) {
     s_in_worker = false;
     fb_control_report();
     assert(fb_snapshot(&copy, &values));
+    assert(s_encoder_reports == (unsigned)(copy.valid == 15));
     assert(values.imu_status == (s_started ? FB_SAMPLE_OK : FB_NO_DEVICE));
     assert(copy.sample_us == s_now && !copy.commissioned && !copy.write_mask);
     assert(copy.disabled != fail("off"));
@@ -389,6 +412,9 @@ static void check_worker(void) {
     assert(fb_snapshot(&copy, &values));
     ++s_now;
     assert(!fb_snapshot(&copy, &values));
+    unsigned prior = s_encoder_reports;
+    fb_control_report();
+    assert(s_encoder_reports == prior);
     fb_control_read_panel(&panel);
     assert(panel.state == copy.state && !panel.valid && !panel.odom_valid);
     assert(!panel.permitted);
@@ -419,6 +445,7 @@ int main(int argc, char** argv) {
         assert(s_releases == (unsigned)degraded && s_started != degraded);
         check_worker();
     }
+    assert(s_geometry_reports == (unsigned)(!fail("drive") && !fail("close")));
     assert(s_logs > 0);
     return 0;
 }

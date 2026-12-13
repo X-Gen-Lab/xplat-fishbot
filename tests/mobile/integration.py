@@ -142,10 +142,14 @@ async def motion(flags, velocity, component, sign):
     async with robot(*flags) as r:
         p = await r.connect()
         await p.arm()
-        for _ in range(14):
+        for _ in range(13):
             await p.drive(*velocity)
             await asyncio.sleep(.05)
-        state = await p.expect(lambda m: m.get("state") == "RUN" and m.get("last_seq") == p.seq)
+        # Wait for the 14th command's matching sample inside its 150 ms window.
+        await p.request("TIME_SYNC")
+        await p.drive(*velocity)
+        state = await p.expect(lambda m: m.get("state") == "RUN" and m.get("last_seq") == p.seq
+                               and m.get("arm_epoch") == p.epoch and m["mine"])
         assert not state["disabled"] and state["write_mask"] == 15
         assert state["twist"][component] * sign > .01 and state["pose"][component] * sign > .002
         assert state["battery_v"] is None
@@ -314,11 +318,12 @@ async def fault(name, reason):
         await a.arm()
         await a.drive()
         if name == "stall":
-            for _ in range(16):
-                await asyncio.sleep(.05)
+            # Keep the 150 ms command valid through the 300 ms stall window.
+            # Finish sending before fault revocation can race the last DRIVE.
+            start = time.monotonic()
+            for step in range(1, 6):
+                await asyncio.sleep(max(0, start + step * .05 - time.monotonic()))
                 await a.request("TIME_SYNC")
-                if a.last.get("state") == "FAULT":
-                    break
                 await a.drive()
         if name == "off":
             await a.expect(lambda m: m.get("state") == "RUN")
@@ -327,6 +332,9 @@ async def fault(name, reason):
         state = a.last if a.last.get("state") == "FAULT" else await a.expect(
             lambda m: m.get("state") == "FAULT")
         assert state["reason"] == reason and state["faults"], state
+        if name == "stall":
+            assert state["failed_wheel"] == 1 and state["disabled"] and not state["mine"], state
+            await a.drive(error="LEASE")
         if name == "off":
             assert not state["disabled"] and state["off_failed"] and state["off_failures"]
         next_state = await a.expect(lambda m: m.get("state") == "FAULT")

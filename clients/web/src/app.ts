@@ -11,7 +11,9 @@ const modelButtons = document.querySelectorAll<HTMLButtonElement>('[data-model]'
 const field = (name:string) => el<HTMLInputElement>(name);
 const theme = matchMedia('(prefers-color-scheme: dark)');
 let page = 'drive';
-let ratio = .3, omni = false;
+let ratio = .3;
+let omniChoice: boolean | undefined;
+const useOmni = () => !!bot.info?.mecanum && (omniChoice ?? true);
 let stick: Point = [0,0], turn: number | null = null;
 const pointers = new Map<string,number>();
 
@@ -36,7 +38,7 @@ for (const key of ['stick', 'turn']) {
             turn = Math.min(1, Math.max(-1,x));
             el('turn-knob').style.transform = 'translateX('+turn*(rect.width/2-24)+'px)';
         }
-        bot.move(velocity(stick,turn,omni,ratio,bot.info.linear,bot.info.yaw));
+        bot.move(velocity(stick,turn,useOmni(),ratio,bot.info.linear,bot.info.yaw));
         showVelocity('intent', bot.intent);
     };
     const end = (event:PointerEvent) => {
@@ -72,7 +74,7 @@ function openPage(next:string) {
 }
 for (const b of pageButtons) b.onclick = () => openPage(b.dataset.page!);
 for (const b of speedButtons) b.onclick = () => { ratio = Number(b.dataset.ratio); render(); };
-for (const b of modelButtons) b.onclick = () => { omni = b.dataset.model === 'omni'; render(); };
+for (const b of modelButtons) b.onclick = () => { omniChoice = b.dataset.model === 'omni'; render(); };
 el('connection').onclick = () => openPage('device');
 el('connect').onclick = () => {
     if (bot.connected) {
@@ -166,7 +168,7 @@ function showVelocity(id:string, v?: Vector | null) {
 function render() {
     const {info:d, frame:f, lease, enabled, authorized, connected} = bot;
     const mode = d && ({host:'虚拟底盘',mobile:'Wi-Fi',hybrid:'混合模式',ros:'ROS 2'})[d.mode];
-    if (!d?.mecanum) omni = false;
+    if (!d) omniChoice = undefined;
     if (!d) field('password').value = field('key').value = '';
     const {observe, unsigned, stop, status} = deviceStatus(d,f);
     text('observe-reason',unsigned ? 'Hardware not commissioned' : 'Read-only connection');
@@ -194,7 +196,7 @@ function render() {
         }
         for (const b of modelButtons) {
             b.disabled = !!lease || (b.dataset.model === 'omni' && !d?.mecanum);
-            b.setAttribute('aria-pressed',String(omni === (b.dataset.model === 'omni')));
+            b.setAttribute('aria-pressed',String(useOmni() === (b.dataset.model === 'omni')));
         }
         for (const key of ['turn','stick']) el(key).setAttribute('aria-disabled',String(!enabled));
         text('cycle', f && '轮速 m/s · #' + f.cycle);
