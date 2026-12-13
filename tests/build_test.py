@@ -6,7 +6,8 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from ci_impact import select
+from unittest.mock import patch
+from ci_impact import select, changes, verify
 from firmware import RECORD, development_stage, digest, files, identity
 from layout import require
 
@@ -61,8 +62,67 @@ def test_impact():
     require({"sil", "ros"} <= select(["simulation/plant.c"]), "SIL impact")
 
 
+def reject(fn, *args):
+    try:
+        fn(*args)
+    except ValueError:
+        return
+    raise AssertionError(f"expected rejection: {fn.__name__}")
+
+
+def test_matrix():
+    full = {"host", "platform", "local", "microros", "sil", "ros", "agent"}
+    interface = {"host", "platform", "microros", "agent", "ros"}
+    matrix = [
+        (full, ["components/panel/include/fishbot/panel.h", "config/product.schema.json",
+                "src/app/profile.h", "boards/fishbot_4wd_v2/target.json", "tests/control/control_test.c",
+                "dependencies/xplat.lock.json", "dependencies/idf-python.lock", "scripts/profile.py",
+                "scripts/restore.py", "scripts/ci_setup.sh", "scripts/build.sh", "scripts/prepare.py",
+                "scripts/qualification.py", "scripts/package.py", "integrations/microros/main/CMakeLists.txt",
+                ".github/workflows/ci.yml", "future/README.md", "new-file"]),
+        (interface, ["ros2/src/fishbot_interfaces/msg/README.md", "dependencies/repos.lock.json",
+                     "ros2/src/fishbot_interfaces/msg/DriveCommand.msg"]),
+        ({"ros"}, ["ros2/src/fishbot_bringup/simulator.cpp", "tests/ros2/virtual_test.py"]),
+        ({"host", "agent"}, ["tests/microros/agent_peer.py"]),
+        ({"host", "ros", "sil"}, ["simulation/scenarios.json", "simulation/plant.c"])]
+    for required, names in matrix:
+        for name in names:
+            require(required <= select([name]), name)
+            for pair in ([name, "docs/build.md"], ["docs/build.md", name]):
+                require(required <= select(pair), str(pair))
+    require(interface | {"sil"} <= select([matrix[1][1][0], "simulation/run.py"]), "joint change")
+    with patch.dict(os.environ, {"GITHUB_REF": "refs/heads/codex/qualification/test",
+                                 "GITHUB_EVENT_NAME": "push", "BASE": "HEAD"}):
+        require(select(changes()) == full and not changes(), "candidate must be full")
+    for event, base in (("push", ""), ("pull_request", "0"*40), ("merge_group", "HEAD"),
+                        ("push", "deadbeef"*5), ("workflow_dispatch", "HEAD")):
+        with patch.dict(os.environ, {"GITHUB_EVENT_NAME": event, "BASE": base, "GITHUB_REF": ""}):
+            require(select(changes()) == full, event)
+    jobs = {k: {"result": "success"} for k in ("fast","host","platform","firmware","sil","ros","agent")}
+    flags = {k: "1" for k in jobs if k not in ("firmware", "fast")}
+    scope = jobs["fast"]["outputs"] = dict(flags, firmware='["local","microros"]')
+    verify(jobs, True)
+    for name, job in jobs.items():
+        reject(verify, {k: v for k, v in jobs.items() if k != name}, True)
+        for status in ("cancelled", "failure", "skipped"):
+            with patch.dict(job, result=status):
+                reject(verify, jobs, True)
+    for name in list(scope):
+        with patch.dict(scope):
+            del scope[name]
+            reject(verify, jobs, False)
+            scope[name] = "null"
+            reject(verify, jobs, False)
+    scope["agent"] = "0"
+    jobs["agent"]["result"] = "skipped"
+    verify(jobs, False)
+    reject(verify, jobs, True)
+    print("PASS CI dependency matrix, unknown diff, incomplete scope and gate failures")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         test_cache(Path(tmp))
     test_impact()
+    test_matrix()
     print("PASS source refresh, cache integrity, tool/message invalidation and CI impact")

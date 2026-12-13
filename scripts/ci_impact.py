@@ -2,6 +2,7 @@
 import json
 import os
 import subprocess
+import sys
 
 
 def select(paths):
@@ -10,14 +11,16 @@ def select(paths):
     if not paths:
         return all_checks
     for path in paths:
-        if path.endswith(".md") or path.startswith("docs/"):
+        if path in {"README.md", "AGENTS.md"} or (
+                path.startswith("docs/") and path.endswith(".md")):
             continue
-        if path.startswith(("ros2/src/fishbot_bringup/", "tests/ros2/", "scripts/ros_check.sh")):
+        if path.startswith(("ros2/src/fishbot_bringup/", "tests/ros2/")) or path == "scripts/ros_check.sh":
             jobs.add("ros")
-        elif path.startswith(("tests/microros/", "scripts/agent_")):
+        elif path.startswith("tests/microros/") or path in {"scripts/agent_build.sh", "scripts/agent_check.sh"}:
             jobs.update({"host", "agent"})
-        elif path.startswith(("ros2/src/fishbot_interfaces/", "integrations/microros/main/network",
-                              "integrations/microros/main/session", "dependencies/repos.lock.json")):
+        elif path.startswith("ros2/src/fishbot_interfaces/") or path in {
+                "integrations/microros/main/network.c", "integrations/microros/main/session.c",
+                "dependencies/repos.lock.json"}:
             jobs.update({"host", "platform", "microros", "agent", "ros"})
         elif path.startswith("simulation/") and path != "simulation/model.h":
             jobs.update({"sil", "ros", "host"})
@@ -26,8 +29,13 @@ def select(paths):
     return jobs
 
 
+def candidate():
+    return (os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch" or
+            os.environ.get("GITHUB_REF", "").casefold().startswith("refs/heads/codex/qualification/"))
+
+
 def changes():
-    if os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch":
+    if candidate() or os.environ.get("GITHUB_EVENT_NAME") not in {"push", "pull_request"}:
         return []
     base = os.environ.get("BASE")
     if not base or set(base) == {"0"} or subprocess.call(
@@ -38,7 +46,35 @@ def changes():
     return [os.fsdecode(p) for p in diff.split(b"\0") if p]
 
 
+def verify(jobs, full):
+    flags = {"host", "platform", "ros", "agent", "sil"}
+    if set(jobs) != flags | {"fast", "firmware"}:
+        raise ValueError("missing or unknown job")
+    scope = jobs["fast"]["outputs"]
+    if set(scope) != flags | {"firmware"} or any(scope[k] not in ("0", "1") for k in flags):
+        raise ValueError("incomplete or invalid selection")
+    modes = json.loads(scope["firmware"])
+    if modes not in ([], ["microros"], ["local", "microros"]):
+        raise ValueError("invalid firmware matrix")
+    if full and (any(scope[k] != "1" for k in flags) or modes != ["local", "microros"]):
+        raise ValueError("incomplete candidate gates")
+    required = {"fast"} | {k for k in flags if scope[k] == "1"}
+    if modes:
+        required.add("firmware")
+    for name, job in jobs.items():
+        if job["result"] != ("success" if name in required else "skipped"):
+            raise ValueError(f"{name}: unexpected gate result {job['result']}")
+    return scope
+
+
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--verify"]:
+        jobs = json.loads(os.environ["RESULTS"])
+        scope = verify(jobs, candidate())
+        print("Revision", os.environ["GITHUB_SHA"], "gates", scope)
+        for name, job in jobs.items():
+            print("-", name, job["result"])
+        sys.exit(0)
     jobs = select(changes())
     with open(os.environ["GITHUB_OUTPUT"], "a") as fp:
         for key in ("host", "platform", "ros", "agent", "sil"):

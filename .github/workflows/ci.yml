@@ -99,6 +99,7 @@ jobs:
           path: |
             ${{ runner.temp }}/traces/**/*.json
             ${{ runner.temp }}/traces/**/*.csv
+            ${{ runner.temp }}/traces/**/*.in
           if-no-files-found: error
           retention-days: 14
 
@@ -180,30 +181,17 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - name: Require every selected gate and expose exact run scope
         env:
           RESULTS: ${{ toJSON(needs) }}
-        run: |
-          python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
-          import json, os, sys
-          jobs = json.loads(os.environ["RESULTS"])
-          scope = jobs["fast"]["outputs"]
-          print("Revision", os.environ["GITHUB_SHA"], "\n")
-          print("Firmware", scope.get("firmware", "unknown"), "\n")
-          failed = []
-          for name, job in jobs.items():
-              required = (name == "fast" or (name == "firmware" and scope.get(name) != "[]")
-                          or scope.get(name) == "1")
-              print("-", name, job["result"])
-              if job["result"] != ("success" if required else "skipped"):
-                  failed.append(name)
-          if failed:
-              sys.exit("Unexpected gate results: " + str(failed))
-          PY
+        run: python3 scripts/ci_impact.py --verify >> "$GITHUB_STEP_SUMMARY"
 
   release:
     name: release candidate validation
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/codex/qualification/')
     needs: qualification
     runs-on: ubuntu-22.04
     timeout-minutes: 45
