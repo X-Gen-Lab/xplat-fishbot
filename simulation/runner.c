@@ -78,7 +78,7 @@ int main(void) {
                 m.drive.seq = c->last_seq;
         }
         p.stalled = fault == 1 ? 1 : 0;
-        p.load = fault == 18 ? .65 : fault == 2 ? .35 : 0;
+        p.load = fault == 18 ? FB_PLANT_MAX_LOAD : fault == 2 ? .35 : 0;
         p.slip[0] = fault == 3 ? .4 : 0;
         p.lose_imu = p.lose_sonar = fault == 4 || fault == 8;
         p.missed = fault == 7;

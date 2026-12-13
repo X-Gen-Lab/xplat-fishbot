@@ -48,6 +48,8 @@ typedef struct {
         channel_mask; /* 1 for the isolated M1 fixture or 15 for the chassis */
     bool commissioned;
     double deadband; /* zero unless supported by actuator evidence */
+    double min_gain_mps, min_tau_s,
+        max_tau_s; /* optional drive response envelope */
 } fb_calibration_t;
 
 typedef struct {
@@ -99,7 +101,7 @@ typedef struct {
     uint32_t off_failures, timing_faults;
     unsigned fault_write_mask;
     uint64_t quiet_from[4], applied_at[4];
-    double stall_distance[4];
+    double stall_distance[4], supported_mps[4];
     int direction[4];
     uint32_t quiet_us[4], reversing_us[4];
     unsigned failed_wheel, write_mask;

@@ -9,9 +9,9 @@ import sys
 runner = Path(sys.argv[1]) / "simulator"
 
 
-def run(x, y, yaw, layout, steps, block=None):
+def run(x, y, yaw, layout, steps, block=None, load=0):
     inputs = f"20261213 {layout} {steps} 0 0\n" + "".join(
-        f"{x} {y} {yaw} {int(block is not None and i >= block)}\n" for i in range(steps))
+        f"{x} {y} {yaw} {1 if block is not None and i >= block else load}\n" for i in range(steps))
     output = subprocess.run([runner], input=inputs, text=True, capture_output=True, check=True)
     return [{k: float(v) for k, v in row.items() if k in
              {"x", "state", "reason", "disabled", "t0", "t1", "w0", "w1", "d0", "d1"}}
@@ -44,3 +44,13 @@ for v in (.0001, .00033, .0005, .001, .005, .006, .008, .012):
     if v >= .001:
         assert index <= 5030, (v, index)
     print("PASS shaft speed", v, "10 s travel", travel, "stalled at", index)
+
+for load in (2, 18):
+    for sign in (-1, 1):
+        for speed in (.00025, .001, .046, .25):
+            rows = run(sign * speed, 0, 0, 0, 6300, block=5500, load=load)
+            assert all(r["state"] == 3 for r in rows[14:5500]), (speed, sign, load)
+            assert (rows[5499]["x"] - rows[4499]["x"]) * sign > 0
+            first = next(i for i, r in enumerate(rows) if r["state"] == 5)
+            assert all(r["reason"] == 8 and r["disabled"] for r in rows[first:])
+            print("PASS sustained load", load, "speed", sign * speed, "stalled at", first)

@@ -64,6 +64,14 @@ void fb_plant_init(fb_plant_t* p, bool mecanum, uint32_t seed) {
     model.channel_mask = 15;
     model.imu_axis = 3;
     model.deadband = FB_MODEL_DEADBAND;
+    model.min_gain_mps = FB_MODEL_GAIN * (1 - FB_PLANT_MAX_LOAD);
+    model.min_tau_s = s_model_tau[0];
+    for (int i = 0; i < 4; ++i) {
+        model.min_tau_s =
+            fmin(model.min_tau_s, s_model_tau[i] * FB_PLANT_MIN_TAU_SCALE);
+        model.max_tau_s =
+            fmax(model.max_tau_s, s_model_tau[i] * FB_PLANT_MAX_TAU_SCALE);
+    }
     model.gyro_bias_radps = FB_MODEL_BIAS;
     model.g.type = mecanum ? FB_MECANUM_X : FB_DIFFERENTIAL;
     fb_control_init(&p->control, &model);

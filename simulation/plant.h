@@ -12,6 +12,11 @@
 extern "C" {
 #endif
 
+/* Largest qualified brake load and inertia sweep factor. */
+#define FB_PLANT_MAX_LOAD      .65
+#define FB_PLANT_MIN_TAU_SCALE .6
+#define FB_PLANT_MAX_TAU_SCALE 1.6
+
 typedef struct {
     fb_controller_t control;
     fb_planar_t truth, body;

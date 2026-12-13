@@ -37,8 +37,12 @@ static bool configured(const fb_calibration_t* g) {
         !fb_motion_targets(&g->g, (fb_planar_t){0}, 0, 0, 1, speeds) ||
         !(g->kp > 0 && g->kp < 100 && g->ki >= 0 && g->ki < 1000 &&
           g->max_duty > 0 && g->max_duty <= 1 && g->deadband >= 0 &&
-          g->deadband < g->max_duty && g->max_feedback_mps > g->g.max_mps &&
-          g->max_feedback_mps < 100) ||
+          g->deadband < g->max_duty &&
+          ((g->min_gain_mps == 0 && g->min_tau_s == 0 && g->max_tau_s == 0) ||
+           (g->min_gain_mps > 0 && isfinite(g->min_gain_mps) &&
+            g->min_tau_s > 0 && g->min_tau_s <= g->max_tau_s &&
+            isfinite(g->max_tau_s))) &&
+          g->max_feedback_mps > g->g.max_mps && g->max_feedback_mps < 100) ||
         (g->channel_mask != 1 && g->channel_mask != 15))
         return false;
     for (int i = 0; i < 4; ++i) {
@@ -250,16 +254,34 @@ static bool effective(const fb_controller_t* c, double duty) {
 
 /** \brief           Count only time under a previously committed demand. */
 static void progress(fb_controller_t* c, int i, uint64_t now) {
+    bool driven = effective(c, c->duty[i]);
+    uint64_t span = now - c->applied_at[i];
+    double dt = span * 1e-6;
+    double speed = fabs(c->target[i]);
+    if (c->cfg.min_gain_mps > 0) {
+        /* No access to actual shaft speed, load or an injected stall.
+         * Under the calibrated load and inertia envelope, use
+         * x/(1+x) <= 1-exp(-x) <= x (rise and decay respectively). */
+        double goal =
+            driven ? c->cfg.min_gain_mps * (fabs(c->duty[i]) - c->cfg.deadband)
+                   : 0;
+        double start = c->supported_mps[i];
+        double ratio = goal >= start ? dt / (c->cfg.max_tau_s + dt)
+                                     : fmin(1., dt / c->cfg.min_tau_s);
+        double end = start + (goal - start) * ratio;
+        c->supported_mps[i] = end;
+        /* For long decays the linear bound reaches zero early. */
+        double average =
+            goal < start && dt > c->cfg.min_tau_s ? goal : (start + end) * .5;
+        speed = fmin(speed, average);
+    }
     if (c->quiet_us[i] >= 50000 || c->direction[i] * c->measured[i] > 0) {
         c->stall_us[i] = 0;
         c->stall_distance[i] = 0;
-    } else if (effective(c, c->duty[i])) {
-        uint64_t span = now - c->applied_at[i];
-        /* Only the PI effort above breakaway can support motion. Convert
-         * that margin back to velocity units and cap it by the intent. */
-        double supported = (fabs(c->duty[i]) - c->cfg.deadband) / c->cfg.kp;
-        c->stall_distance[i] +=
-            fmin(fabs(c->target[i]), supported) * (span * 1e-6);
+        if (c->quiet_us[i] >= 50000)
+            c->supported_mps[i] = 0;
+    } else if (driven) {
+        c->stall_distance[i] += speed * dt;
         c->stall_us[i] = span > UINT32_MAX - c->stall_us[i]
                              ? UINT32_MAX
                              : c->stall_us[i] + (uint32_t)span;
@@ -447,6 +469,7 @@ void fb_control_off(fb_controller_t* c, const fb_actuator_t* a) {
     memset(c->reversing_us, 0, sizeof c->reversing_us);
     c->disabled = a->off(a->ctx);
     memset(c->stall_distance, 0, sizeof c->stall_distance);
+    memset(c->supported_mps, 0, sizeof c->supported_mps);
     if (!c->disabled) {
         c->off_failed = true;
         if (c->off_failures != UINT32_MAX)
