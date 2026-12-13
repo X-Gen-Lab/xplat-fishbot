@@ -19,7 +19,7 @@ for case in ("missing", "edited", "mode", "commit", "repeated", "failed-log", "s
              "sil-substitute", "ros-substitute", "sil-empty", "ros-empty", "child-error", "slam-exit",
              "sim-exit", "sim-pid", "echo", "backup", "host-args", "ros-args", "agent-args", "sil-root",
              "style-args", "driver", "peer-count", "client-hold", "client-stop", "client-sync",
-             "client-disconnect", "guest-armed", "guest-overrun", "guest-last", "reindexed", "no-reference",
+             "client-sync2", "client-disconnect", "guest-armed", "guest-overrun", "guest-last", "reindexed", "no-reference",
              "pose", "settling", "slip", "navigation"):
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp) / "receipt"
@@ -59,6 +59,7 @@ for case in ("missing", "edited", "mode", "commit", "repeated", "failed-log", "s
                 "client-hold": (r"disconnect_us=\d+", "disconnect_us=1"),
                 "client-stop": (r"stop=\d+", "stop=0"),
                 "client-sync": ("session state 7", "session state 5"),
+                "client-sync2": (r"session state 7(?=\nsession 2 )", "session state 5"),
                 "client-disconnect": ("disconnects=2", "disconnects=0"),
                 "guest-armed": ("state=1 reason=0 disabled=1", "state=2 reason=0 disabled=0"),
                 "guest-overrun": ("overrun=0", "overrun=1"),

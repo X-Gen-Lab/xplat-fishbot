@@ -16,6 +16,8 @@
 
 static unsigned s_generation, s_permit, s_drive, s_stops, s_disconnects;
 static uint64_t s_session, s_limit, s_connected, s_disconnected;
+static fb_link_state_t s_state;
+static bool s_unsynced;
 
 /** \brief           POSIX boot clock replacement, in microseconds. */
 int64_t esp_timer_get_time(void) {
@@ -53,6 +55,9 @@ bool fb_network_admit(uint32_t generation, uint64_t session) {
 
 void fb_network_status(uint32_t generation, const fb_link_t* link) {
     assert(generation == s_generation);
+    s_state = link->state;
+    if (s_state == FB_LINK_UNSYNCED)
+        s_unsynced = true;
     if (link->state != FB_LINK_CONNECTED)
         fprintf(stderr, "session state %u\n", (unsigned)link->state);
 }
@@ -92,6 +97,8 @@ bool fb_snapshot(fb_control_snapshot_t* c, fb_readings_t* r) {
 /** \brief           Exercise disconnect, reverse cleanup and new admission. */
 int main(void) {
     for (s_generation = 1; s_generation <= 2; ++s_generation) {
+        s_state = FB_LINK_WAIT_AGENT;
+        s_unsynced = false;
         s_connected = s_disconnected = 0;
         s_permit = s_drive = s_stops = 0;
         if (s_generation > 1)
@@ -104,6 +111,8 @@ int main(void) {
                (unsigned long long)s_connected,
                (unsigned long long)s_disconnected);
         fflush(stdout);
+        /* Session cleanup alone does not certify a synchronized window. */
+        assert(!s_unsynced && s_state == FB_LINK_RECONNECTING);
         assert(!s_session && s_disconnects == s_generation);
         assert(s_permit && s_drive && s_stops && s_connected &&
                s_disconnected >= s_connected &&

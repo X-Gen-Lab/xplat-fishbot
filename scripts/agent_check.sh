@@ -59,6 +59,6 @@ kill -0 "$pid"
     source /opt/ros/humble/setup.bash
     source install/local_setup.bash
     python3 "$root/tests/microros/agent_peer.py" ./client
-)
+) 2>&1 | tee peer.log || { cat client.log >&2; exit 1; }
 cat client.log
-echo "PASS micro-ROS Agent and client"
+python3 "$root/scripts/agent_result.py" peer.log client.log

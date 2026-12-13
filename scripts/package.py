@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 
+from agent_result import AGENT_PASS, check_agent
 from firmware import BUILD, RECORD, digest, output, run, source
 from image_check import qemu_cycle, verify
 from layout import BOARD, ROOT, json_file, require
@@ -84,36 +85,6 @@ def check_commands(steps, driver):
                     f"wrong build or QEMU command: {key}")
 
 
-def check_agent(log):
-    """Require both matching peer observations and full client lifetimes."""
-    lines = log.splitlines()
-    samples = [line for line in lines if line.startswith("PASS Humble DDS via XRCE Agent")]
-    pattern = r"PASS Humble DDS via XRCE Agent, two synchronized sessions \{1001: (\d+), 1002: (\d+)\}"
-    counts = re.fullmatch(pattern, samples[0]) if len(samples) == 1 else None
-    require(counts and min(map(int, counts.groups())) >= 70, "incomplete Agent feedback")
-    times = [line.split() for line in lines if line.startswith("First feedback ")]
-    require(len(times) == 2 and all(len(t) == 5 and t[2:4] == [str(i), "elapsed"]
-                                  for i, t in enumerate(times, 1001)) and
-            0 <= float(times[0][4]) < float(times[1][4]) < 27, "invalid Agent observations")
-    client = lines[lines.index(samples[0]) + 1:-1]
-    require(len(client) == 10, "incomplete Agent client log")
-    last = 0
-    for number in (1, 2):
-        begin = 5 * (number - 1)
-        states = client[begin:begin + 3]
-        require(states == ["session state 2", "session state 3", "session state 7"],
-                "unexpected Agent link state")
-        totals = re.fullmatch(r"session (\d+) enable=(\d+) zero=(\d+) stop=(\d+) disconnects=(\d+)",
-                              client[begin + 3])
-        window = re.fullmatch(r"admission_us=(\d+) disconnect_us=(\d+)", client[begin + 4])
-        require(totals and window, "invalid Agent session")
-        session, enable, zero, stop, disconnects = map(int, totals.groups())
-        admitted, disconnected = map(int, window.groups())
-        require(session == disconnects == number and min(enable, zero, stop) > 0 and
-                last < admitted and disconnected - admitted >= 4300000, "incomplete Agent session")
-        last = disconnected
-
-
 def check_sil(path, cases, log):
     report = json_file(path)
     host, results = report["host"], report["results"]
@@ -167,7 +138,7 @@ def validate(evidence, current, records):
             "host": "PASS FishBot software checks",
             "sil": f"PASS SIL rejected ordered mismatches {pairs}",
             "ros": "PASS Humble bridge, diagnostics, simulation and navigation",
-            "agent": "PASS micro-ROS Agent and client"}
+            "agent": AGENT_PASS}
     required = {"ros-packages.tsv", "sil-report.json"}
     for mode in MODES:
         for slot in "ab":
@@ -199,7 +170,8 @@ def validate(evidence, current, records):
             require(not re.search(r"(?m)^(?:Traceback \(most recent call last\):|AssertionError\b|FAIL(?:ED)?\b)",
                                   text), f"failed execution: {key}")
             if key == "agent":
-                check_agent(text)
+                require(text.rstrip().splitlines()[-1] == AGENT_PASS, "invalid Agent verdict")
+                check_agent(text.rstrip().removesuffix(AGENT_PASS))
             if key in ("sil", "ros"):
                 name = "sil-report.json" if key == "sil" else "ros-packages.tsv"
                 require(step.get("outputs") == {name: hashes[name]} and
