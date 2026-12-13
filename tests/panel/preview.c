@@ -94,6 +94,23 @@ int main(void) {
     save(&i, FB_PAGE_ODOM, "invalid.raw");
     i.odom_valid = true;
     save(&i, FB_PAGE_ODOM, "estimate.raw");
+    fb_panel_input_t manual = i;
+    manual.web = (fb_web_info_t){.available = true,
+                                 .ap = true,
+                                 .address = "192.168.4.1",
+                                 .pin = 12345678};
+    save(&manual, FB_PAGE_LINK, "manual_pin.raw");
+    manual.state = FB_RUN;
+    manual.permitted = true;
+    manual.twist.x = .06;
+    save(&manual, FB_PAGE_DASH, "manual_coast.raw");
+    manual.twist.x = 0;
+    save(&manual, FB_PAGE_DASH, "manual_neutral.raw");
+    manual.write_mask = 1;
+    save(&manual, FB_PAGE_DASH, "manual_conflict.raw");
+    manual.write_mask = 0;
+    manual.permitted = false;
+    save(&manual, FB_PAGE_DASH, "manual_revoked.raw");
     i.commissioned = true;
     save(&i, FB_PAGE_DASH, "locked.raw");
     i.link = (fb_link_t){.network = true, .state = FB_LINK_WAIT_AGENT};

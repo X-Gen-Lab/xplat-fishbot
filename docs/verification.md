@@ -31,7 +31,7 @@
 | `scripts/mobile.sh --test` | Linux 实时底盘、5 类运动、许可及关断延迟、争用、失联、1000 次重连、WSS 信任、缺测和故障注入 |
 | `scripts/web.sh browser OUT` | Chromium 和 WebKit，真实 WebSocket、触摸、过期、可见性、横竖屏和控制权 |
 | `scripts/mobile.sh --test-ros` | [本机图](ros2.md)上验证导航、手动切换、掉线与撤销。设置 FISHBOT_ROS_BROWSER 后另存真实浏览器证据 |
-| `scripts/preview.py` | 对照[显示规范](panel.md)检查 40 张合成场景，包含边界数字、零反馈和关断异常 |
+| `scripts/preview.py` | 对照[显示规范](panel.md)检查 45 张合成场景，包含边界数字、零反馈和关断异常 |
 
 产品参数按 [Schema](../config/product.schema.json) 和组合规则检查。`scripts/profile.py` 重算两个快照，`scripts/check_reference.py` 另用编译探针核对常量、接线和未签收边界。真实设备模式的变更须先有独立证据。
 

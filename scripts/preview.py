@@ -26,6 +26,9 @@ CAPTIONS = {
     "estop_late": "急停 · 关断超期",
     "ap": "直连 · HTTPS", "dev": "开发直连 · HTTP", "sta": "局域网 · HTTPS",
     "hybrid": "局域网 · 等待 Agent", "lost": "局域网 · 已断开",
+    "manual_pin": "现场手动 · 模拟配对码", "manual_coast": "回中 · 仍有轮速",
+    "manual_neutral": "回中 · 保留许可", "manual_conflict": "写掩码与关断冲突",
+    "manual_revoked": "手动许可已撤销",
 }
 
 

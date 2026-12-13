@@ -176,8 +176,13 @@ static const char* permit(const fb_view_t* v) {
         return i->disabled ? "NO PERMIT / SW OFF" : "NO PERMIT / CHECK";
     if (i->state == FB_ARMED)
         return i->disabled ? "ARMED / SW OFF" : "ARMED / CHECK";
-    return i->state == FB_RUN && !i->disabled ? "RUN / PERMITTED"
-                                              : "CHECK STATE";
+    if (i->state == FB_RUN && !i->off_failed) {
+        if (!i->disabled)
+            return "RUN / PERMITTED";
+        if (!i->write_mask)
+            return "RUN / SW OFF";
+    }
+    return "CHECK STATE";
 }
 
 /** \brief           Draw a top view with the forward axis pointing up. */
