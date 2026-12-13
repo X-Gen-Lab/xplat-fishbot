@@ -841,10 +841,119 @@ static void feedforward_test(void) {
     puts("PASS continuous manual feedforward, retune, zero and profile guard");
 }
 
+/** \brief           Local gains are complete and owned by one ARM epoch. */
+static void pid_test(void) {
+    fb_rig_t r;
+    const fb_pid_t p[] = {{0, 0, 0},   {50, 0, 0},    {400, 1600, 30},
+                          {0, 100, 1}, {401, 100, 1}, {50, 1601, 0},
+                          {50, 1, 31}, {49, 0, 1}};
+    for (unsigned j = 0; j < sizeof p / sizeof p[0]; ++j) {
+        start(&r, false);
+        fb_calibration_t g = s_standard;
+        g.local_manual = true;
+        g.commissioned = false;
+        g.g.type = FB_MECANUM_X;
+        g.manual_pid = (fb_pid_t){360, 1200, 10};
+        g.max_duty = 1;
+        g.ff_offset = .222;
+        g.ff_blend_mps = .02;
+        g.ff_quadratic = 1;
+        r.m.mobile = true;
+        r.f.supply_ready = true;
+        r.f.supply_mv = 11600;
+        fb_control_init(&r.c, &g);
+        wait_steps(&r, 12);
+        r.m.arm_pid = p[j];
+        r.m.arm_duty_pct = 50;
+        r.m.enable = make(&r, r.c.idle_token, 0);
+        r.m.has_enable = true;
+        step(&r);
+        assert(!r.writes && !r.c.filtered[0] && !r.c.slope[0]);
+        if (j >= 3) {
+            assert(!r.c.arm_epoch && r.c.reason == FB_BAD_COMMAND);
+            continue;
+        }
+        assert(r.c.state == FB_ARMED && !fb_control_retune(&r.c, 1, 2));
+        fb_pid_t active = j ? p[j] : g.manual_pid;
+        r.m.arm_pid = p[1];
+        send(&r, .1);
+        step(&r);
+        assert(r.c.pid.kp100 == active.kp100 && r.c.pid.ki100 == active.ki100 &&
+               r.c.pid.kd1000 == active.kd1000 && !r.c.slope[0]);
+        assert(fabs(r.c.duty[0]) <= .50 && r.c.duty[0] < 0);
+        r.f.count[0] += 4;
+        send(&r, .1);
+        step(&r);
+        assert(fabs(r.c.measured[0] - .04) < 1e-9 && r.c.slope[0] > 0 &&
+               r.c.filtered[0] < r.c.measured[0] && !r.c.slope[1]);
+        send(&r, 0);
+        step(&r);
+        assert(!r.c.filtered[0] && !r.c.slope[0] && !r.c.duty[0]);
+        r.m.revoke = true;
+        step(&r);
+        assert(!r.c.pid.kp100 && r.c.disabled && !r.c.arm_epoch);
+    }
+    start(&r, true);
+    r.m.has_enable = true;
+    r.m.arm_pid = p[1];
+    r.m.enable = make(&r, r.c.idle_token, 0);
+    step(&r);
+    assert(r.c.reason == FB_BAD_COMMAND && !r.c.arm_epoch);
+    puts("PASS local PID bounds, epoch, raw feedback, zero, release and "
+         "isolation");
+}
+
+/** \brief           Verify D on feedback with sufficient PWM headroom. */
+static void damping(void) {
+    for (int sign = -1; sign <= 1; sign += 2) {
+        for (unsigned d = 0; d <= 30; d += 10) {
+            fb_rig_t r;
+            start(&r, false);
+            fb_calibration_t g = s_standard;
+            g.commissioned = false;
+            g.local_manual = true;
+            g.g.type = FB_MECANUM_X;
+            g.manual_pid = (fb_pid_t){360, 1200, 10};
+            g.max_duty = 1;
+            g.ff_offset = .222;
+            g.ff_blend_mps = .02;
+            g.ff_quadratic = 1;
+            r.m.mobile = r.f.supply_ready = true;
+            r.f.supply_mv = 11600;
+            fb_control_init(&r.c, &g);
+            wait_steps(&r, 12);
+            r.m.arm_pid = (fb_pid_t){360, 1200, d};
+            r.m.arm_duty_pct = 100;
+            r.m.enable = make(&r, r.c.idle_token, 0);
+            r.m.has_enable = true;
+            step(&r);
+            send(&r, sign * .1);
+            step(&r);
+            for (int i = 0; i < 4; i++) {
+                assert(!r.c.slope[i] &&
+                       fabs(r.c.duty[i] * g.motor_sign[i] * sign - .604) <
+                           1e-10);
+                r.f.count[i] += g.encoder_sign[i] * sign * 4;
+            }
+            send(&r, sign * .1);
+            step(&r);
+            double want = .5501384615384615 - d * .001 * .3846153846153846;
+            for (int i = 0; i < 4; i++) {
+                assert(fabs(r.c.slope[i] * sign - .3846153846153846) < 1e-10);
+                assert(fabs(r.c.duty[i] * g.motor_sign[i] * sign - want) <
+                       1e-10);
+            }
+        }
+    }
+    puts("PASS local PID unsaturated D, both signs, all four outputs");
+}
+
 /** \brief           Exercise command age, output gates and feedback limits. */
 int main(void) {
     local_manual();
     manual_stall();
+    pid_test();
+    damping();
     feedforward_test();
     stall_budget();
     shutdown_history();

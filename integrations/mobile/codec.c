@@ -30,6 +30,9 @@ enum {
     SSID,
     PASSWORD,
     DUTY_PCT,
+    KP100,
+    KI100,
+    KD1000,
     X,
     Y,
     YAW,
@@ -59,6 +62,9 @@ static const char* const s_fields[FIELDS] = {"v",
                                              "ssid",
                                              "password",
                                              "duty_pct",
+                                             "kp100",
+                                             "ki100",
+                                             "kd1000",
                                              "x",
                                              "y",
                                              "yaw"};
@@ -211,6 +217,17 @@ const char* fb_decode(const char* bytes, size_t size, fb_command_t* cmd) {
             return "RANGE";
         cmd->duty_pct = (unsigned)value[DUTY_PCT];
         mask &= ~BIT(DUTY_PCT);
+    }
+    unsigned gains = BIT(KP100) | BIT(KI100) | BIT(KD1000);
+    if (op == FB_ARM && (mask & gains) == gains) {
+        if (value[KP100] > UINT32_MAX || value[KI100] > UINT32_MAX ||
+            value[KD1000] > UINT32_MAX)
+            return "RANGE";
+        cmd->pid = (fb_pid_t){(unsigned)value[KP100], (unsigned)value[KI100],
+                              (unsigned)value[KD1000]};
+        if (!fb_pid_valid(cmd->pid))
+            return "RANGE";
+        mask &= ~gains;
     }
     if (op > FB_CANCEL || s_commands[op].mask != mask)
         return "FIELD";

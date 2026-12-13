@@ -194,7 +194,8 @@ static void manual_ap(void) {
     s_frame.supply_mv = 11700;
     s_frame.supply_ready = true;
     send(6, peer, "DEVICE_INFO", "", "\"manual\":true");
-    assert(strstr(s_reply, "\"motion\":true") &&
+    assert(strstr(s_reply, "\"pid_default\":[") &&
+           strstr(s_reply, "\"motion\":true") &&
            strstr(s_reply, "\"commissioned\":false"));
     send(7, peer, "CLAIM_CONTROL", "", "ACK");
     uint64_t lease = field("\"lease\":");
@@ -207,18 +208,26 @@ static void manual_ap(void) {
     send(8, peer, "TIME_SYNC", "", "ticket");
     char extra[224];
     snprintf(extra, sizeof extra,
-             ",\"lease\":%" PRIu64 ",\"ticket\":%" PRIu64 ",\"duty_pct\":100",
+             ",\"lease\":%" PRIu64 ",\"ticket\":%" PRIu64
+             ",\"duty_pct\":100,\"kp100\":280,\"ki100\":700,\"kd1000\":9",
              lease, field("\"ticket\":"));
     send(9, peer, "ARM", extra, "ACK");
     fb_mailbox_take(&m);
     assert(m.mobile && m.has_enable && !m.has_drive && m.arm_duty_pct == 100);
     s_frame.request_id = m.enable.seq;
+    assert(m.arm_pid.kp100 == 280 && m.arm_pid.ki100 == 700 &&
+           m.arm_pid.kd1000 == 9);
+    s_frame.pid = m.arm_pid;
+    fb_mailbox_take(&m);
+    assert(!m.has_enable && !m.arm_pid.kp100 && !m.arm_pid.ki100 &&
+           !m.arm_pid.kd1000);
     s_frame.arm_epoch = 19;
     s_frame.state = FB_ARMED;
     s_frame.idle_token = 0;
     s_frame.duty_limit = 1;
     s_time += 20000;
     assert(fb_mobile_poll(0, s_time, s_reply) &&
+           strstr(s_reply, "\"pid\":[280,700,9]") &&
            strstr(s_reply, "\"duty_limit_pct\":100"));
     snprintf(extra, sizeof extra,
              ",\"lease\":%" PRIu64 ",\"ticket\":%" PRIu64
@@ -241,6 +250,19 @@ static void manual_ap(void) {
 static void codec(void) {
     fb_command_t c;
     const char* bad[] = {
+        "{\"v\":1,\"type\":\"ARM\",\"id\":1,\"session\":2,"
+        "\"lease\":1,\"ticket\":2,\"kp100\":360}",
+        "{\"v\":1,\"type\":\"ARM\",\"id\":1,\"session\":2,"
+        "\"lease\":1,\"ticket\":2,\"kp100\":0,\"ki100\":0,\"kd1000\":0}",
+        "{\"v\":1,\"type\":\"ARM\",\"id\":1,\"session\":2,"
+        "\"lease\":1,\"ticket\":2,\"kp100\":400,\"ki100\":1601,\"kd1000\":30}",
+        "{\"v\":1,\"type\":\"ARM\",\"id\":1,\"session\":2,"
+        "\"lease\":1,\"ticket\":2,\"kp100\":360,\"ki100\":20,\"kd1000\":31}",
+        "{\"v\":1,\"type\":\"ARM\",\"id\":1,\"session\":2,"
+        "\"lease\":1,\"ticket\":2,\"kp100\":4294967656,\"ki100\":1,\"kd1000\":"
+        "1}",
+        "{\"v\":1,\"type\":\"ARM\",\"id\":1,\"session\":2,"
+        "\"lease\":1,\"ticket\":2,\"kp100\":300,\"ki100\":1,\"kd1000\":1.2}",
         "{\"v\":1,\"type\":\"ARM\",\"id\":1,\"session\":2,"
         "\"lease\":1,\"ticket\":2,\"duty_pct\":0}",
         "{\"v\":1,\"type\":\"ARM\",\"id\":1,\"session\":2,"

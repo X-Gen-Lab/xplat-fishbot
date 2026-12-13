@@ -259,6 +259,25 @@ int fb_test_peer(struct sockaddr_in* peer, socklen_t* n) {
     return 0;
 }
 
+static bool s_fail_nodelay;
+static unsigned s_immediate;
+int fb_test_option(int fd, int level, int option, const void* value,
+                   size_t size) {
+    assert(fd >= 0 && value);
+    if (level == IPPROTO_TCP) {
+        assert(test("manual") && option == TCP_NODELAY && size == sizeof(int) &&
+               *(const int*)value == 1);
+        ++s_immediate;
+        return s_fail_nodelay ? -1 : 0;
+    }
+    assert(level == SOL_SOCKET && size == sizeof(struct timeval));
+    const struct timeval* limit = value;
+    assert(!limit->tv_sec &&
+           ((option == SO_SNDTIMEO && limit->tv_usec == 80000) ||
+            (option == SO_RCVTIMEO && limit->tv_usec == 250000)));
+    return 0;
+}
+
 int fb_test_shutdown(int fd) {
     assert(fd == 42);
     s_closed = true;
@@ -435,8 +454,15 @@ int main(int argc, char** argv) {
     assert(s_ws->ws_pre_handshake_cb(&req) == ESP_FAIL);
     s_cross = false;
     assert(s_ws->ws_pre_handshake_cb(&req) == ESP_OK);
-    assert(s_ws->ws_post_handshake_cb &&
-           s_ws->ws_post_handshake_cb(&req) == ESP_OK);
+    assert(s_ws->ws_post_handshake_cb);
+    if (test("manual")) {
+        s_fail_nodelay = true;
+        assert(s_ws->ws_post_handshake_cb(&req) == ESP_FAIL && !req.sess_ctx &&
+               s_immediate == 1);
+        s_fail_nodelay = false;
+    }
+    assert(s_ws->ws_post_handshake_cb(&req) == ESP_OK);
+    assert(s_immediate == (test("manual") ? 2u : 0u));
     strcpy(s_input, "{\"v\":1,\"type\":\"HELLO\",\"id\":1}");
     assert(s_ws->handler(&req) == ESP_OK && strstr(s_output, "DEVICE_INFO") &&
            strstr(s_output, "\"mecanum\":true") &&

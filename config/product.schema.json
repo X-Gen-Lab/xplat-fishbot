@@ -45,12 +45,13 @@
     "manual_response": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["accel_mps2", "jerk_mps3", "kp", "ki", "offset", "blend_mps", "quadratic"],
+      "required": ["accel_mps2", "jerk_mps3", "kp", "ki", "kd", "offset", "blend_mps", "quadratic"],
       "properties": {
         "accel_mps2": {"$ref": "#/definitions/speed"},
         "jerk_mps3": {"type": "number", "minimum": 0.01, "maximum": 20000},
-        "kp": {"type": "number", "exclusiveMinimum": 0, "exclusiveMaximum": 100},
-        "ki": {"type": "number", "minimum": 0, "exclusiveMaximum": 1000},
+        "kp": {"type": "number", "minimum": 0.5, "maximum": 4},
+        "ki": {"type": "number", "minimum": 0, "maximum": 16},
+        "kd": {"type": "number", "minimum": 0, "maximum": 0.03},
         "offset": {"type": "number", "minimum": 0, "exclusiveMaximum": 1},
         "blend_mps": {"$ref": "#/definitions/speed"},
         "quadratic": {"type": "number", "minimum": 0}

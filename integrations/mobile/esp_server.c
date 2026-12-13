@@ -99,10 +99,15 @@ static void release(void* context) {
 static esp_err_t attach(httpd_req_t* req) {
     uint32_t generation;
     int fd = httpd_req_to_sockfd(req);
+    const int immediate = 1;
     const struct timeval send_limit = {.tv_usec = 80000};
     const struct timeval receive_limit = {.tv_usec = 250000};
     if (!fb_esp_online(&generation) ||
         httpd_ws_get_fd_info(req->handle, fd) != HTTPD_WS_CLIENT_WEBSOCKET ||
+        /* HTTPD sends the frame header and its payload separately. Keep
+         * short mobile replies independent of a delayed header ACK. */
+        (s_options.pair_once && setsockopt(fd, IPPROTO_TCP, TCP_NODELAY,
+                                           &immediate, sizeof immediate)) ||
         setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &send_limit,
                    sizeof send_limit) ||
         setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &receive_limit,

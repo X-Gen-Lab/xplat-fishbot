@@ -280,6 +280,11 @@ static const char* apply(client_t* p, const fb_command_t* cmd,
     if (cmd->op == FB_ARM) {
         if (!ready(s) || s->request_id == UINT64_MAX)
             return "NOT_READY";
+        if (cmd->pid.kp100) {
+            if (!manual(s))
+                return "UNAVAILABLE";
+            msg.arm_pid = cmd->pid;
+        }
         if (cmd->duty_pct) {
             if (s_options->submit)
                 return "UNAVAILABLE";
@@ -420,6 +425,10 @@ static void info(writer_t* w, client_t* peer, const fb_control_snapshot_t* s) {
         bit(manual(s)), bit(o->mecanum), bit(o->navigation),
         bit(o->configure != NULL), (unsigned)s_version, bit(o->simulated),
         s_board_profile.limits.linear_mps, s_board_profile.limits.yaw_radps);
+    if (manual(s)) {
+        const fb_pid_t p = FB_MANUAL_PID;
+        add(w, ",\"pid_default\":[%u,%u,%u]", p.kp100, p.ki100, p.kd1000);
+    }
     if (!o->submit && s_board_profile.max_duty >= .01)
         add(w, ",\"max_duty_pct\":%u",
             (unsigned)(100 * s_board_profile.max_duty));
@@ -584,6 +593,8 @@ size_t fb_mobile_poll(unsigned slot, uint64_t now, char* out) {
     if (fresh && !s_options->submit && s.arm_epoch && s.duty_limit > 0 &&
         s.duty_limit <= s_board_profile.max_duty)
         add(&w, ",\"duty_limit_pct\":%.6g", 100 * s.duty_limit);
+    if (fresh && manual(&s) && s.arm_epoch && fb_pid_valid(s.pid))
+        add(&w, ",\"pid\":[%u,%u,%u]", s.pid.kp100, s.pid.ki100, s.pid.kd1000);
     measurements(&w, &s, &r, fresh);
     if (fresh)
         stamp(&w, p);

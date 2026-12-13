@@ -27,10 +27,11 @@
     "max_feedback_mps": 1.5
   },
   "manual_response": {
-    "accel_mps2": 2.0,
-    "jerk_mps3": 100,
-    "kp": 2.4,
-    "ki": 6.8,
+    "accel_mps2": 2.5,
+    "jerk_mps3": 170,
+    "kp": 3.6,
+    "ki": 12,
+    "kd": 0.01,
     "offset": 0.222,
     "blend_mps": 0.02,
     "quadratic": 5.4

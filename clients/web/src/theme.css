@@ -300,6 +300,40 @@ canvas { display:block; margin:9px 0; width:100%; background:var(--soft); border
     .action button { min-height:40px }
     nav button { padding:2px 0 }
 }
+
+/* The tuning controls use the same palette and touch targets as Drive. */
+#debug .section-title button,#debug .segment button { margin:0; min-height:42px; padding:4px 12px }
+#debug .section-title>button { color:var(--accent); font-size:13px }
+#debug .segment { display:flex }
+#debug .actions button { padding-inline:8px; min-height:48px }
+#pid-current { border-left:3px solid var(--accent); background:var(--tint); color:var(--ink); padding:10px; font-size:13px; font-variant-numeric:tabular-nums }
+.pid-fields { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px }
+.pid-fields label { font-weight:600; color:var(--ink) }
+.pid-fields input { font:600 17px var(--mono); padding:9px 7px; min-width:0; margin-bottom:3px }
+.pid-fields small { font-size:12px; font-weight:400; white-space:nowrap }
+#pid-status,#pid-help,#pid-guide { font-size:13px }
+#pid-status { color:var(--accent); min-height:20px }
+#pid-status.invalid { color:var(--danger) }
+#pid-wheels { margin-top:12px }
+#pid-wheels button { flex:1 }
+#pid-plot { position:relative; margin-top:14px; background:var(--soft); border-radius:10px }
+#pid-canvas { width:100%; height:184px; display:block }
+#pid-empty { position:absolute; inset:0; display:grid; align-content:center; text-align:center; margin:0; color:var(--ink); line-height:1.8 }
+.pid-key { display:flex; gap:16px; margin:10px 0; font-size:13px; color:var(--muted); align-items:center }
+.pid-key b { color:var(--accent) }
+.pid-key b+b { color:var(--trace-b) }
+#debug { --trace-b:#8b51b4 }
+[data-theme=dark] #debug { --trace-b:#d3acff }
+#pid-runs>div { padding:10px 0; border-block-start:1px solid var(--line); font-size:13px; font-variant-numeric:tabular-nums; overflow-wrap:anywhere }
+#pid-runs small { display:block; margin-top:3px }
+#pid-link { width:100%; color:var(--accent) }
+@media (max-width:370px) {
+    #debug .section-title button { padding-inline:8px }
+    .pid-fields { gap:6px }
+    .pid-fields small { font-size:11px }
+    .pid-key { gap:9px }
+}
+
 @media (hover:hover) {
     nav button:hover,.segment button:hover { color:var(--accent) }
     .primary:not(:disabled):hover,.stop:not(:disabled):hover { filter:brightness(1.08) }

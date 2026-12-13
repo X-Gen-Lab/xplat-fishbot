@@ -38,6 +38,20 @@ typedef enum {
     FB_BAD_MATH
 } fb_drive_reason_t;
 
+/** \brief           Fixed point local gains. All zero means omitted. */
+typedef struct {
+    unsigned kp100, ki100, kd1000;
+} fb_pid_t;
+
+/**
+ * \brief           Validate a complete set before accepting an ARM request.
+ * \param[in]       p: Gains in hundredths (P, I) and thousandths (D).
+ * \return          True for explicit, bounded local gains.
+ */
+static inline bool fb_pid_valid(fb_pid_t p) {
+    return p.kp100 >= 50 && p.kp100 <= 400 && p.ki100 <= 1600 && p.kd1000 <= 30;
+}
+
 typedef struct {
     fb_geometry_t g;
     fb_limits_t limits;
@@ -45,6 +59,7 @@ typedef struct {
     double gyro_bias_radps;
     int motor_sign[4], encoder_sign[4];
     double kp, ki, max_duty, max_feedback_mps;
+    fb_pid_t manual_pid; /* Local default, independent of the host PI. */
     double default_duty; /* no explicit ARM ceiling, zero inherits max_duty */
     unsigned
         channel_mask; /* 1 for the isolated M1 fixture or 15 for the chassis */
@@ -66,6 +81,7 @@ typedef struct {
     uint64_t session; /* 0 when link or clock is unavailable */
     bool revoke, emergency, has_enable, has_drive;
     bool mobile; /* Owner selected by the mailbox, never a wire field. */
+    fb_pid_t arm_pid;
     unsigned arm_duty_pct;      /* ARM only, zero keeps the calibrated limit */
     fb_request_t enable, drive; /* token is idle_token or arm_epoch */
 } fb_mailbox_t;
@@ -122,6 +138,8 @@ typedef struct {
     uint32_t quiet_us[4], reversing_us[4];
     unsigned failed_wheel, write_mask;
     fb_stall_t stall;
+    fb_pid_t pid; /* Frozen when permission is granted. */
+    double filtered[4], slope[4];
     double measured[4], integral[4], duty[4];
     fb_planar_t pose, twist, cmd;
 } fb_controller_t;
@@ -164,7 +182,7 @@ void fb_control_init(fb_controller_t* c, const fb_calibration_t* cfg);
  * \param[in,out]   c: Live controller. No remote write access.
  * \param[in]       kp: Proportional duty per m/s.
  * \param[in]       ki: Integral duty per metre.
- * \return          False preserves both gains if matching the current output
+ * \return          False for local PID, or if matching the current output
  *                  would exceed integrator headroom or a gain is invalid.
  */
 bool fb_control_retune(fb_controller_t* c, double kp, double ki);

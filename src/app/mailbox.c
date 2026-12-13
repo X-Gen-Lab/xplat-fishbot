@@ -45,6 +45,7 @@ void fb_link_enable(const fb_request_t* request) {
     portENTER_CRITICAL(&s_lock);
     if (!s_mobile && !s_pending.revoke) {
         s_pending.enable = *request;
+        s_pending.arm_pid = (fb_pid_t){0};
         s_pending.arm_duty_pct = 0;
         s_pending.has_enable = true;
     }
@@ -92,6 +93,7 @@ bool fb_mobile_submit(const fb_mailbox_t* message) {
             !s_pending.has_enable) {
             s_pending.has_enable = true;
             s_pending.enable = message->enable;
+            s_pending.arm_pid = message->arm_pid;
             s_pending.arm_duty_pct = message->arm_duty_pct;
             accepted = true;
         } else if (message->has_drive && !message->has_enable &&
@@ -115,6 +117,7 @@ void fb_mailbox_take(fb_mailbox_t* out) {
     portENTER_CRITICAL(&s_lock);
     *out = s_pending;
     out->mobile = s_mobile;
+    s_pending.arm_pid = (fb_pid_t){0};
     s_pending.arm_duty_pct = 0;
     s_pending.has_drive = false;
     s_pending.has_enable = false;

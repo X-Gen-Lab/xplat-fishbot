@@ -1,10 +1,12 @@
+import {Tuning} from './tuning.ts';
 import {Robot} from './client.ts';
 import {Chart, disable, el, monitor, num, reasons, record, rows, text, wheels} from './display.ts';
 import {deviceStatus, dutyAvailable, velocity} from './model.ts';
 import type {Point, Vector} from './model.ts';
 
 const chart = new Chart();
-const bot = new Robot(render, clearPointers, record, n => chart.receive(n));
+const bot = new Robot(render, clearPointers, f => { record(f); tuning.capture(f); }, n => chart.receive(n));
+const tuning = new Tuning(bot, openPage);
 const pageButtons = document.querySelectorAll<HTMLButtonElement>('[data-page]');
 const speedButtons = document.querySelectorAll<HTMLButtonElement>('[data-ratio]');
 const modelButtons = document.querySelectorAll<HTMLButtonElement>('[data-model]');
@@ -122,7 +124,7 @@ el('connect').onclick = () => {
 };
 el('claim').onclick = () => {
     if (!bot.connected || !bot.authorized) openPage('device');
-    else if (bot.canArm) bot.arm(duty);
+    else if (bot.canArm) bot.arm(duty, tuning.choice);
     else if (bot.lease) bot.release();
     else bot.claim();
 };
@@ -208,6 +210,7 @@ function showVelocity(id:string, v?: Vector | null) {
 }
 function render() {
     preferences();
+    tuning.render(page);
     const {info:d, frame:f, lease, enabled, authorized, connected} = bot;
     const mode = d && ({host:'虚拟底盘',mobile:'Wi-Fi',hybrid:'混合模式',ros:'ROS 2'})[d.mode];
     if (!d) omniChoice = undefined;
@@ -252,7 +255,7 @@ function render() {
         showVelocity('intent',f && !observe && (enabled || f.owner === 'NONE') ? bot.intent : null);
         showVelocity('actual',f?.twist);
         const owner = f ? (f.mine ? '本机持有控制权' : f.owner === 'NONE' ? '控制权空闲' : '控制方 '+f.owner) : '控制权未知';
-        text('owner',owner);
+        text('owner',enabled && tuning.choice ? '本机控制 · PID ' + tuning.group + ' 已确认' : owner);
         const powerMissing = f?.manual && !f.supply_ready;
         const voltage = f?.battery_v == null ? '电压未知' : num(f.battery_v,2)+' V';
         const waitingWheels = [1,2,3,4].filter(i => (f?.no_progress || 0) & (1 << (i-1)))
@@ -346,5 +349,5 @@ window.addEventListener('blur',() => bot.release());
 window.addEventListener('pagehide',() => { bot.release(); bot.close(); });
 document.addEventListener('visibilitychange',() => { if (document.hidden) bot.release(); });
 window.addEventListener('orientationchange',() => bot.release());
-setInterval(() => { if (page === 'readings' || page === 'nav') render(); },250);
+setInterval(() => { if (page === 'readings' || page === 'nav' || page === 'debug') render(); },250);
 bot.connect();

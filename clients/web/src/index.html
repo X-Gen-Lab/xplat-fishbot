@@ -14,6 +14,7 @@
 <symbol id="devices" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7 14h1m3 0h1m5-5v6M8 2v3m8-3v3M8 19v3m8-3v3"/></symbol>
 <symbol id="control" viewBox="0 0 24 24"><path d="M6 6h12q2.3 0 3 4l1 7q0 4-3 2l-4-4H9l-4 4q-3 2-3-2l1-7q.7-4 3-4Z"/><path d="M6 10.5h4m-2-2v4m7-1h.1m2.9-2h.1"/></symbol>
 <symbol id="monitor" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M2 12h5l3-5 4 10 3-5h5"/></symbol>
+<symbol id="scope" viewBox="0 0 24 24"><path d="M2 12h4l3-9 5 18 3-9h5"/></symbol>
 <symbol id="navigation" viewBox="0 0 24 24"><path d="m3 11 18-8-8 18-2-8Z"/></symbol>
 <symbol id="settings" viewBox="0 0 24 24"><path d="M3 6h5m4 0h9M3 18h5m4 0h9M3 12h10m4 0h4"/><circle cx="10" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="10" cy="18" r="2"/></symbol>
 <symbol id="moon" viewBox="0 0 24 24"><path d="M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z"/></symbol>
@@ -45,7 +46,8 @@
 <button data-page="device"><svg><use href="#devices"/></svg>设备</button>
 <button data-page="drive" aria-current="page"><svg><use href="#control"/></svg>控制</button>
 <button data-page="readings"><svg><use href="#monitor"/></svg>监测</button>
-<button data-page="nav"><svg><use href="#navigation"/></svg>导航</button>
+<button id="nav-tab" data-page="nav"><svg><use href="#navigation"/></svg>导航</button>
+<button data-page="debug" id="pid-tab" hidden><svg><use href="#scope"/></svg>调试</button>
 <button data-page="options"><svg><use href="#settings"/></svg>设置</button>
 </nav>
 <div class="tools"><button id="connection"><i class="dot"></i><span id="online">连接中</span></button>
@@ -143,6 +145,40 @@
 </div>
 </section>
 
+<section id="debug" hidden>
+<div class="title"><h1>速度环调试</h1><button id="pid-drive">返回控制</button></div>
+<div class="split">
+<div class="panel">
+<div class="section-title"><h2>四轮共用 PID</h2>
+<div class="segment" role="group" aria-label="编辑参数组">
+<button id="pid-a" aria-pressed="true">A 组</button><button id="pid-b" aria-pressed="false">B 组</button>
+</div></div>
+<p id="pid-current"></p>
+<form id="pid-form" novalidate>
+<div class="pid-fields">
+<label>Kp 比例<input id="pid-kp" type="number" inputmode="decimal" min="0.5" max="4" step="0.01" required><small>0.50 – 4.00</small></label>
+<label>Ki 积分<input id="pid-ki" type="number" inputmode="decimal" min="0" max="16" step="0.01" required><small>0 – 16.00</small></label>
+<label>Kd 微分<input id="pid-kd" type="number" inputmode="decimal" min="0" max="0.03" step="0.001" required><small>0 – 0.030</small></label>
+</div>
+<p id="pid-status" role="status"></p>
+<div class="actions"><button type="button" id="pid-default">填入默认值</button><button id="pid-save" class="primary" disabled>使用 A 组</button></div>
+</form>
+<p id="pid-help">选择参数后，回到控制页重新申请运动许可。建议每次只改一项，保持档位和推杆方向相同。Kd 设为 0 可关闭微分。</p>
+</div>
+<div class="panel">
+<div class="section-title"><h2>轮速对比 <small>mm/s</small></h2><button id="pid-export" disabled>导出 CSV</button></div>
+<div id="pid-wheels" class="segment" role="group" aria-label="选择对比车轮">
+<button aria-pressed="true">M1</button><button aria-pressed="false">M2</button><button aria-pressed="false">M3</button><button aria-pressed="false">M4</button>
+</div>
+<div id="pid-plot"><canvas id="pid-canvas" width="720" height="340" aria-label="A、B 两组目标与实际轮速曲线"></canvas>
+<p id="pid-empty">等待驾驶数据<br><small>松开摇杆后，回到这里查看曲线</small></p></div>
+<div class="pid-key"><b>A 组</b><b>B 组</b><span>虚线目标 · 实线实测</span></div>
+<div id="pid-runs"></div>
+<p id="pid-guide">保留每组最近一次驾驶的最后 120 帧，约 10 Hz。图中时间从首个保留样本开始。刷新即清除。</p>
+</div>
+</div>
+</section>
+
 <section id="options" hidden>
 <div class="title"><h1>设置</h1><button id="export">导出诊断</button></div>
 <div class="panel tuning">
@@ -160,6 +196,7 @@
 </div>
 </div>
 <p id="drive-prefs" role="status"></p>
+<button id="pid-link" hidden><svg><use href="#scope"/></svg>速度环调试</button>
 </div>
 <div class="split">
 <div class="panel"><h2>无线网络</h2><p id="config-hint"></p>

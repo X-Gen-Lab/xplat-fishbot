@@ -29,6 +29,7 @@ typedef struct {
     bool supply_ready;
     uint32_t supply_mv;
     fb_stall_t stall;
+    fb_pid_t pid;
     unsigned no_progress;
     uint32_t high_us;
     fb_drive_state_t state;

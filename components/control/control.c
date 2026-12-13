@@ -36,6 +36,10 @@ static double fallback(const fb_calibration_t* g) {
 
 /** \brief           Validate geometry, polarity and closed-loop limits. */
 static bool configured(const fb_calibration_t* g) {
+    fb_pid_t p = g->manual_pid;
+    if ((p.kp100 || p.ki100 || p.kd1000) &&
+        !(g->local_manual && fb_pid_valid(p)))
+        return false;
     double speeds[4];
     double peak = g->g.max_mps;
     if ((g->ff_offset || g->ff_blend_mps || g->ff_quadratic) &&
@@ -94,6 +98,7 @@ static void halt(fb_controller_t* c, fb_drive_reason_t reason, uint64_t now,
         }
     }
     c->arm_epoch = c->idle_token = c->deadline = 0;
+    c->pid = (fb_pid_t){0};
     c->duty_limit = fallback(&c->cfg);
     c->cmd = (fb_planar_t){0};
     memset(c->target, 0, sizeof c->target);
@@ -213,7 +218,11 @@ static void supervise(fb_controller_t* c, const fb_mailbox_t* m, uint64_t now,
             !r->velocity.yaw) {
             double limit =
                 m->arm_duty_pct ? m->arm_duty_pct / 100.0 : fallback(&c->cfg);
-            if (limit > c->cfg.max_duty || limit <= c->cfg.deadband) {
+            fb_pid_t pid = m->arm_pid;
+            bool custom = pid.kp100 || pid.ki100 || pid.kd1000;
+            if ((custom && (!m->mobile || !c->cfg.local_manual ||
+                            !c->cfg.manual_pid.kp100 || !fb_pid_valid(pid))) ||
+                limit > c->cfg.max_duty || limit <= c->cfg.deadband) {
                 halt(c, FB_BAD_COMMAND, now, false);
                 return;
             }
@@ -221,6 +230,7 @@ static void supervise(fb_controller_t* c, const fb_mailbox_t* m, uint64_t now,
                 timing_fault(c, now);
                 return;
             }
+            c->pid = custom ? pid : c->cfg.manual_pid;
             c->duty_limit = limit;
             c->request_id = r->seq;
             c->idle_token = 0;
@@ -262,7 +272,8 @@ static double feedforward(const fb_calibration_t* g, double speed) {
 }
 
 bool fb_control_retune(fb_controller_t* c, double kp, double ki) {
-    if (c->state == FB_FAULT || !(kp > 0 && kp < 100 && ki >= 0 && ki < 1000))
+    if (c->cfg.manual_pid.kp100 || c->state == FB_FAULT ||
+        !(kp > 0 && kp < 100 && ki >= 0 && ki < 1000))
         return false;
     if (c->cfg.kp == kp && c->cfg.ki == ki)
         return true;
@@ -365,12 +376,14 @@ static bool compute(fb_controller_t* c, uint32_t dt, uint64_t now,
             return false;
         }
         if (!(g->channel_mask & (1u << i)) || target[i] == 0) {
+            c->filtered[i] = c->slope[i] = 0;
             c->reversing_us[i] = 0;
             continue;
         }
         int sign = target[i] > 0 ? 1 : -1;
         if (c->direction[i] && sign != c->direction[i] &&
             c->quiet_us[i] < 50000) {
+            c->filtered[i] = c->slope[i] = 0;
             c->reversing_us[i] += dt;
             if (c->reversing_us[i] >= 1000000) {
                 c->failed_wheel = (unsigned)i + 1;
@@ -381,9 +394,27 @@ static bool compute(fb_controller_t* c, uint32_t dt, uint64_t now,
         }
         c->reversing_us[i] = 0;
         double e = target[i] - c->measured[i];
-        /* Include feedforward in both saturation and anti-windup. */
-        double p = feedforward(g, target[i]) + g->kp * e;
-        double next = c->integral[i] + g->ki * e * (dt * 1e-6);
+        double kp = g->kp, ki = g->ki, d = 0, seconds = dt * 1e-6;
+        if (c->pid.kp100) {
+            /* Filter only feedback used for torque. Progress, reversal,
+             * telemetry and odometry always see raw encoder deltas. */
+            double dv =
+                (c->measured[i] - c->filtered[i]) * seconds / (.016 + seconds);
+            c->filtered[i] += dv;
+            c->slope[i] += (dv - seconds * c->slope[i]) / (.030 + seconds);
+            e = target[i] - c->filtered[i];
+            kp = c->pid.kp100 * .01;
+            ki = c->pid.ki100 * .01;
+            d = c->pid.kd1000 * .001 * c->slope[i];
+            /* Reduce accumulation during acceleration, retain breakaway
+             * authority at rest and full correction on overspeed. */
+            if (e * c->filtered[i] > 0 && fabs(e) > .015)
+                ki *= .15;
+        }
+        /* Derivative on measurement avoids a command kick. Include the
+         * complete command in both saturation and anti-windup. */
+        double p = feedforward(g, target[i]) + kp * e - d;
+        double next = c->integral[i] + ki * e * seconds;
         if (!isfinite(p + next)) {
             halt(c, FB_BAD_MATH, now, true);
             return false;
@@ -552,6 +583,8 @@ off:
 }
 
 void fb_control_off(fb_controller_t* c, const fb_actuator_t* a) {
+    memset(c->filtered, 0, sizeof c->filtered);
+    memset(c->slope, 0, sizeof c->slope);
     memset(c->integral, 0, sizeof c->integral);
     memset(c->duty, 0, sizeof c->duty);
     memset(c->stall_us, 0, sizeof c->stall_us);

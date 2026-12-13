@@ -85,6 +85,7 @@ static void status(fb_control_snapshot_t* out, const fb_controller_t* c,
     out->timing_faults = c->timing_faults;
     out->disabled = c->disabled;
     out->duty_limit = c->duty_limit;
+    out->pid = c->pid;
     out->stationary = c->disabled && c->quiet_since && now >= c->quiet_since &&
                       now - c->quiet_since >= 100000;
     memcpy(out->duty, c->duty, sizeof out->duty);
@@ -184,7 +185,8 @@ static void publish(fb_controller_t* c, const fb_feedback_t* sample,
     portEXIT_CRITICAL(&s_lock);
 }
 
-/** \brief           Single writer of PI state, baselines and motor commands. */
+/** \brief           Single writer of regulator state, baselines and motor
+ * commands. */
 static void control_loop(void* arg) {
     fb_controller_t* c = arg;
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
@@ -203,8 +205,7 @@ static void control_loop(void* arg) {
         }
         if (local.local_manual) {
             local.channel_mask = 15;
-            local.kp = FB_MANUAL_KP;
-            local.ki = FB_MANUAL_KI;
+            local.manual_pid = (fb_pid_t)FB_MANUAL_PID;
             local.limits.accel_mps2 = local.limits.decel_mps2 = FB_MANUAL_ACCEL;
             local.limits.jerk_mps3 = FB_MANUAL_JERK;
             local.ff_offset = FB_MANUAL_OFFSET;

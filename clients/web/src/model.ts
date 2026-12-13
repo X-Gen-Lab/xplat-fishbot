@@ -18,6 +18,24 @@ export interface Info {
     linear: number;
     yaw: number;
     max_duty_pct?: number;
+    pid_default?: Vector;
+}
+
+// Fixed-point PID triplets match the controller's integer wire fields.
+export function validPID(p: unknown): p is Vector {
+    return Array.isArray(p) && p.length === 3 && p.every(Number.isInteger)
+        && p[0] >= 50 && p[0] <= 400 && p[1] >= 0 && p[1] <= 1600
+        && p[2] >= 0 && p[2] <= 30;
+}
+
+export function samePID(p: Vector | undefined, q: unknown) {
+    return validPID(p) && validPID(q) && p.every((v, i) => v === q[i]);
+}
+
+export function encodePID(values: number[]): Vector | undefined {
+    const scales = [100, 100, 1000];
+    const fixed = values.map((v, i) => Math.round(v * scales[i]));
+    return validPID(fixed) && fixed.every((v, i) => v / scales[i] === values[i]) ? fixed : undefined;
 }
 
 export function dutyAvailable(value: unknown): value is number {
@@ -75,6 +93,7 @@ export interface Feedback {
     wheel: number[] | null;
     duty: number[] | null;
     duty_limit_pct?: number;
+    pid?: Vector;
     counts: number[] | null;
     twist: Vector | null;
     pose: Vector | null;

@@ -1,4 +1,4 @@
-import {deviceStatus, dutyAvailable, dutyMatches, localManual, safeNumber, stamp} from './model.ts';
+import {deviceStatus, dutyAvailable, dutyMatches, localManual, safeNumber, samePID, stamp, validPID} from './model.ts';
 import type {Feedback, Info, Navigation, Vector} from './model.ts';
 
 const errors: Record<string, string> = {
@@ -44,6 +44,7 @@ export class Robot {
     private armedAt = 0;
     private armAccepted = false;
     private requestedDuty?: number;
+    private requestedPID?: Vector;
     private leaving = false;
     private lastDrive = 0;
     private sentMotion = false;
@@ -88,6 +89,7 @@ export class Robot {
     get mine() { return !!this.lease && this.frame?.mine && this.frame.lease === this.lease; }
     get enabled() {
         return this.canControl && !this.leaving
+            && (!this.requestedPID || samePID(this.requestedPID, this.frame?.pid))
             && dutyMatches(this.requestedDuty, this.frame?.duty_limit_pct)
             && stamp(this.session, this.lease, this.epoch, this.frame, this.localPair);
     }
@@ -204,8 +206,11 @@ export class Robot {
                 this.send('DEVICE_INFO');
             if (this.lease && !this.mine) this.clearLease();
             if (this.mine && !this.leaving) {
-                if ((m.state === 'ARMED' || m.state === 'RUN')
-                    && !dutyMatches(this.requestedDuty, m.duty_limit_pct)) {
+                const active = m.state === 'ARMED' || m.state === 'RUN';
+                if (active && this.requestedPID && !samePID(this.requestedPID, m.pid)) {
+                    this.release();
+                    this.warn('底盘未确认 PID 参数，已请求撤销');
+                } else if (active && !dutyMatches(this.requestedDuty, m.duty_limit_pct)) {
                     this.release();
                     this.warn('底盘未确认占空比上限，已请求撤销');
                 } else if (!this.canControl || (this.epoch && !this.enabled)) this.release();
@@ -233,6 +238,7 @@ export class Robot {
         }
         if (m.type === 'DEVICE_INFO' && ['HELLO', 'DEVICE_INFO'].includes(request.op)) {
             if (!Number.isFinite(m.linear) || !Number.isFinite(m.yaw)
+                || (m.pid_default !== undefined && (!validPID(m.pid_default) || !localManual(m)))
                 || (m.max_duty_pct !== undefined && !dutyAvailable(m.max_duty_pct))) throw Error();
             this.session = m.session;
             this.info = m;
@@ -269,15 +275,21 @@ export class Robot {
         this.send('CLAIM_CONTROL');
         this.update();
     }
-    arm(duty?: number) {
+    arm(duty?: number, pid?: Vector) {
         if (!this.canArm || !this.usableTicket()) return;
         const limit = this.info?.max_duty_pct;
         if (limit === undefined ? duty !== undefined : !dutyAvailable(duty) || duty > limit) {
             this.warn('请在设置中核对本机占空比上限');
             return;
         }
+        if (this.info?.pid_default ? !this.localPair || !validPID(pid) : pid !== undefined) {
+            this.warn('请在调试页核对速度环参数');
+            return;
+        }
         this.requestedDuty = duty;
-        this.send('ARM', {lease:this.lease, ticket:this.ticket, duty_pct:duty});
+        this.requestedPID = pid;
+        this.send('ARM', {lease:this.lease, ticket:this.ticket, duty_pct:duty,
+            kp100:pid?.[0], ki100:pid?.[1], kd1000:pid?.[2]});
         this.update();
     }
     goal(x: number, y: number, yaw: number) {
@@ -304,6 +316,7 @@ export class Robot {
         this.clearInputs();
         this.epoch = this.lease = 0;
         this.requestedDuty = undefined;
+        this.requestedPID = undefined;
         this.armAccepted = this.navigating = this.leaving = false;
     }
     release(stop = false) {

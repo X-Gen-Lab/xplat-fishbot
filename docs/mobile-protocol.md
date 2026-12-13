@@ -11,7 +11,7 @@
 | AUTH | key 字符串，现场手动使用 8 位一次性数字 | ACK，失败返回 ERROR |
 | TIME_SYNC | 可选 ticket，导航续租必须携带 | TIME_SYNC，ticket 为本会话不可预测的短期编号，issued_us 为单调微秒 |
 | CLAIM_CONTROL | 无 | ACK 带 lease，等 TELEMETRY 的 ready 才能 ARM |
-| ARM | lease、ticket、可选 duty_pct | 零速度申请，ACK 只确认入队，等 ARMED、arm_epoch 和本轮限幅回读 |
+| ARM | lease、ticket、可选 duty_pct、可选整组 kp100、ki100、kd1000 | 零速度申请，ACK 只确认入队，等 ARMED、arm_epoch 和本轮限幅回读 |
 | DRIVE | lease、ticket、arm_epoch、seq、vx、vy、wz | ACK 入队，执行看 last_seq |
 | RELEASE | lease | ACK 撤销，结果看 disabled 和 state |
 | STOP | 无 | 任一认证者软件停止并撤销，ACK 不保证关断 |
@@ -27,7 +27,11 @@
 
 ## 手动驾驶的输出上限
 
+现场手动热点为 WebSocket 连接设置 TCP_NODELAY，避免短回复的帧头和载荷分别写出时等待前一段的确认。设置失败会拒绝连接，保留原有接收、发送和控制时限。其他连接保持原设置。
+
 支持本地闭环的 DEVICE_INFO 提供整数百分数 `max_duty_pct`。本版上限为 100。未签收时仍可查看能力和保存浏览器偏好，`manual=true` 表示单板手动能力，仅在 Mobile 专用 SoftAP 下与 `commissioned=false` 同时使用。DEVICE_INFO 和 TELEMETRY 均需确认此能力，同时满足 motion、当前连接认证、控制权、状态和有效租约。本模式按名义参数报告轮速、目标和车体速度，pose 仍为 null。连接建立、认证或保存偏好都不会启动电机。
+
+专用热点的现场手动模式额外报告 `pid_default`，为三个定点整数的数组。Kp 与 Ki 以百分之一为单位，Kd 以千分之一为单位。固件默认数组为 `[360,1200,10]`。ARM 可同时指定三个独立的无符号整数字段 `kp100`（50 到 400）、`ki100`（0 到 1600）、`kd1000`（0 到 30）。全省略时使用固件默认，部分省略、越界、非手动模式提交或在 DRIVE 中携带都会拒绝。设定仅作用于当前 arm_epoch，释放后清除，不写入 NVS。ARMED 和 RUN 的新鲜遥测通过 `pid` 数组报告实际生效参数。新版页面核对该数组与本次申请完全一致才开始发送 DRIVE，回读缺失或不符时请求撤销。无此能力的旧服务仍使用原协议。
 
 手机只能在 ARM 中指定正整数 `duty_pct`，超过 100 返回 RANGE，超过本机配置返回 LIMIT。DRIVE 不接受这个字段。外部 ROS 网关不发布此能力，收到这种 ARM 会拒绝。旧客户端省略字段时采用原配置 `default_duty`，该值不会随手机上限上调。
 

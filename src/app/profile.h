@@ -15,10 +15,10 @@ static_assert(FB_PERIOD_US == 10000, "control period");
 typedef char fb_period_check_t[FB_PERIOD_US == 10000 ? 1 : -1];
 #endif
 
-#define FB_MANUAL_ACCEL     (2.0)
-#define FB_MANUAL_JERK      (100)
-#define FB_MANUAL_KP        (2.4)
-#define FB_MANUAL_KI        (6.8)
+#define FB_MANUAL_ACCEL (2.5)
+#define FB_MANUAL_JERK  (170)
+#define FB_MANUAL_PID                                                          \
+    { 360, 1200, 10 }
 #define FB_MANUAL_OFFSET    (0.222)
 #define FB_MANUAL_BLEND_MPS (0.02)
 #define FB_MANUAL_QUADRATIC (5.4)

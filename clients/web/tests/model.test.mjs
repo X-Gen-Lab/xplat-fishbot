@@ -1,7 +1,35 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {deviceStatus, dutyAvailable, dutyMatches, response, velocity, stamp, toPixel, toMap, validGrid} from '../src/model.ts';
+import {encodePID, samePID, validPID, deviceStatus, dutyAvailable, dutyMatches, response, velocity, stamp, toPixel, toMap, validGrid} from '../src/model.ts';
 import {Robot} from '../src/client.ts';
+
+test('all three integer gains must be valid and representable without rounding', () => {
+    assert.deepEqual(encodePID([3.6, 12, .01]), [360,1200,10]);
+    assert.deepEqual(encodePID([.5, 0, 0]), [50,0,0]);
+    assert.ok(samePID([400,1600,30],encodePID([4,16,.03])));
+    assert.equal(encodePID([3.601,12,.01]),undefined);
+    for (const p of [[49,0,0], [50,1601,0], [50,0,31], [50,1], [50,-1,2],
+                     [50,1,NaN], [50,1,1.5], null, undefined, '360,1200,10'])
+        assert.ok(!validPID(p));
+});
+
+test('PID mismatch, including a missing echo, cancels before DRIVE', () => {
+    for (const pid of [undefined, [360,1200,0], [360,1200], [360,1200,31]]) {
+        const sent = [];
+        const bot = Object.assign(Object.create(Robot.prototype), {
+            session:1, lease:2, epoch:0, requestedDuty:50, requestedPID:[360,1200,10], armAccepted:true,
+            pending:new Map(), feedback:{fresh:true}, lastFrame:performance.now(),
+            info:{authenticated:true, commissioned:true, motion:true},
+            update(){}, log(){}, resetInputs(){}, onFeedback(){},
+            send(op){ sent.push(op); }
+        });
+        bot.receive({v:1, type:'TELEMETRY', session:1, sample_us:1, fresh:true, pid,
+            state:'ARMED', commissioned:true, lease:2, mine:true, faults:0,
+            arm_epoch:3, duty_limit_pct:50});
+        assert.deepEqual(sent,['RELEASE']);
+        assert.equal(bot.epoch,0);
+    }
+});
 
 test('an unconfirmed ceiling revokes the lease before a first DRIVE', () => {
     // A synthetic local transport and a fresh first armed sample, no browser or timers.

@@ -53,6 +53,11 @@ def render(doc, pins):
     require(1 <= n <= 32, "jerk bound requires too much history")
 
     manual = doc["manual_response"]
+    pid = []
+    for key, scale in (("kp", 100), ("ki", 100), ("kd", 1000)):
+        value = round(manual[key] * scale)
+        require(value / scale == manual[key], "manual PID precision")
+        pid.append(value)
     wheel = control["wheel_mps"]
     require(manual["blend_mps"] <= wheel and
             manual["offset"] + manual["quadratic"] * wheel * wheel <= control["max_duty"],
@@ -85,10 +90,10 @@ static_assert(FB_PERIOD_US == {doc['period_us']}, "control period");
 typedef char fb_period_check_t[FB_PERIOD_US == {doc['period_us']} ? 1 : -1];
 #endif
 
-#define FB_MANUAL_ACCEL     ({manual['accel_mps2']})
-#define FB_MANUAL_JERK      ({manual['jerk_mps3']})
-#define FB_MANUAL_KP        ({manual['kp']})
-#define FB_MANUAL_KI        ({manual['ki']})
+#define FB_MANUAL_ACCEL ({manual['accel_mps2']})
+#define FB_MANUAL_JERK  ({manual['jerk_mps3']})
+#define FB_MANUAL_PID                                                          \\
+    {{ {", ".join(map(str, pid))} }}
 #define FB_MANUAL_OFFSET    ({manual['offset']})
 #define FB_MANUAL_BLEND_MPS ({manual['blend_mps']})
 #define FB_MANUAL_QUADRATIC ({manual['quadratic']})
