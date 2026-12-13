@@ -3,11 +3,61 @@ from collections import Counter
 from pathlib import Path
 import re
 import sys
+import time
 
 from layout import require
 
 NAV_NODES = ("controller_server", "smoother_server", "planner_server",
              "behavior_server", "bt_navigator", "waypoint_follower", "velocity_smoother")
+
+
+def fresh_after(after, sampled, received):
+    """Single-host simulated timestamps in monotonic microseconds."""
+    return 0 < after < sampled <= received and received - sampled < 200000
+
+
+def observe(frames, frame):
+    """Reject future samples, restarts and replays in a single virtual graph."""
+    require(frame.session_id and frame.commissioned and 0 < frame.sample_us <= time.monotonic_ns() // 1000,
+            "invalid virtual sample")
+    if frames:
+        old = frames[-1]
+        require(old.session_id == frame.session_id and old.sample_us < frame.sample_us and
+                0 < (frame.cycle - old.cycle) % 2**32 < 2**31, "feedback did not advance")
+    frames.append(frame)
+
+
+def confirmed(label, frames, after):
+    """Wait for post-event evidence, independently of callback order."""
+    f = frames[-1]
+    session = frames[0].session_id
+    require(session and f.session_id == session and f.commissioned and not f.faults,
+            "unexpected feedback session or fault")
+    if f.sample_us <= after or not f.disabled or f.arm_epoch:
+        return False
+    received = time.monotonic_ns() // 1000
+    require(f.state in (1, 4) and fresh_after(after, f.sample_us, received),
+            "invalid disabled feedback")
+    print("PASS disabled", label, session, after, f.sample_us, received, flush=True)
+    return True
+
+
+def check_confirmations(text):
+    """Require the four ordered observations made by the virtual graphs."""
+    rows = [s.split() for s in text.splitlines() if s.startswith("PASS disabled ")]
+    labels = ("expiry", "pivot", "navigation", "finalized")
+    require(len(rows) == len(labels), "missing disabled feedback")
+    sessions = []
+    last = 0
+    for row, label in zip(rows, labels):
+        require(len(row) == 7 and row[2] == label, "unexpected feedback record")
+        session, after, sampled, received = map(int, row[3:])
+        require(0 < session < 2**64 and last < after and fresh_after(after, sampled, received),
+                "invalid feedback window")
+        sessions.append(session)
+        last = received
+    require(len(set(sessions[:3])) == 3 and sessions[2] == sessions[3],
+            "wrong feedback session")
 
 
 def check_processes(text):
@@ -26,6 +76,7 @@ def check_processes(text):
             require(key in active, f"unmatched ROS exit: {key}")
             active.remove(key)
     require(not active, f"missing clean ROS exit: {sorted(active)}")
+    check_confirmations(text)
     finalized = [line for line in text.splitlines() if line.startswith("PASS Nav2 finalized")]
     require(finalized == ["PASS Nav2 finalized " + " ".join(NAV_NODES)],
             "missing or incomplete Nav2 shutdown")

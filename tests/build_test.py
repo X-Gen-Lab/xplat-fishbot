@@ -6,10 +6,12 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from types import SimpleNamespace
 from unittest.mock import patch
 from ci_impact import select, changes, verify
 from firmware import RECORD, development_stage, digest, files, identity
 from layout import require
+from ros_processes import confirmed, fresh_after, observe
 
 
 def test_cache(root):
@@ -70,6 +72,37 @@ def reject(fn, *args):
     raise AssertionError(f"expected rejection: {fn.__name__}")
 
 
+def test_feedback():
+    require(fresh_after(10, 11, 11) and fresh_after(10, 11, 200010), "valid age rejected")
+    for times in ((10, 10, 11), (10, 9, 11), (10, 12, 11), (10, 11, 200011)):
+        require(not fresh_after(*times), "invalid source time accepted")
+    first = SimpleNamespace(session_id=1, sample_us=10, cycle=2**32 - 1, commissioned=True)
+    current = SimpleNamespace(session_id=1, sample_us=11, cycle=0, state=4,
+                              faults=0, disabled=True, arm_epoch=0, commissioned=True)
+    frames = []
+    with patch("ros_processes.time.monotonic_ns", return_value=12000):
+        observe(frames, first)
+        observe(frames, current)
+        reject(observe, frames, current)
+        for change in (dict(cycle=1, sample_us=11), dict(cycle=1, sample_us=13),
+                       dict(cycle=1, sample_us=12, session_id=2), dict(cycle=2**31, sample_us=12)):
+            reject(observe, frames, SimpleNamespace(**{**vars(current), **change}))
+        with patch("builtins.print"):
+            require(confirmed("test", frames, 10), "valid stop rejected")
+        require(not confirmed("test", frames, 11), "sample at event accepted")
+        with patch.object(current, 'commissioned', False):
+            reject(confirmed, 'test', frames, 10)
+        for key in ("faults", "session_id", "state"):
+            with patch.object(current, key, 3):
+                reject(confirmed, "test", frames, 10)
+        for key in ("disabled", "arm_epoch"):
+            with patch.object(current, key, int(key == "arm_epoch")):
+                require(not confirmed("test", frames, 10), "active feedback accepted")
+    with patch("ros_processes.time.monotonic_ns", return_value=200011000):
+        reject(confirmed, "test", frames, 10)
+    print("PASS virtual feedback session, cycle wrap, source age and disabled bounds")
+
+
 def test_matrix():
     full = {"host", "platform", "local", "microros", "sil", "ros", "agent"}
     interface = {"host", "platform", "microros", "agent", "ros"}
@@ -125,4 +158,5 @@ if __name__ == "__main__":
         test_cache(Path(tmp))
     test_impact()
     test_matrix()
+    test_feedback()
     print("PASS source refresh, cache integrity, tool/message invalidation and CI impact")

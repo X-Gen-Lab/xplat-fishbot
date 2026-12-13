@@ -3,6 +3,7 @@ from contextlib import contextmanager
 import os
 import signal
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -14,6 +15,9 @@ from geometry_msgs.msg import Twist
 from rclpy.qos import qos_profile_sensor_data as best
 from sensor_msgs.msg import JointState, Range
 from std_srvs.srv import SetBool
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
+from ros_processes import confirmed, observe
 
 assert os.environ['ROS_LOCALHOST_ONLY'] == '1' and 1 <= int(os.environ['ROS_DOMAIN_ID']) <= 101
 
@@ -53,9 +57,8 @@ def open_session(previous):
     state, wheels, ranges, permits = [], [], [], []
 
     def feedback(frame):
-        assert frame.session_id and frame.session_id != previous
-        assert not state or frame.session_id == state[0].session_id
-        state.append(frame)
+        assert frame.session_id != previous
+        observe(state, frame)
 
     node.create_subscription(Feedback, '/sim/fishbot/status', feedback, best)
     node.create_subscription(Permit, '/sim/fishbot/permit', permits.append, 1)
@@ -149,7 +152,8 @@ with graph('mode:=simulation', 'mecanum:=true'):
     until(lambda: state[-1].pose[1] > .055, 3., left)
     assert abs(state[-1].pose[0]) < .01 and state[-1].state == 3
     assert tuple(v > 0 for v in wheels[-1].position) == (False, True, True, False)
-    until(lambda: state[-1].disabled and not state[-1].arm_epoch, 1.)
+    released = time.monotonic_ns() // 1000
+    until(lambda: confirmed('expiry', state, released), 1.)
     assert all(f.faults == 0 for f in state)
     print('PASS standard cmd_vel, X-roller strafe, fused gyro, virtual range, wheels and source expiry')
 until(lambda: not velocity.get_subscription_count(), 5.)
@@ -166,8 +170,9 @@ with graph('mode:=simulation'):
         assert state[-1].state == 3 and state[-1].wheel[1] * v > 0
         assert all(not f.faults and not f.counts[0] and not f.counts[2] for f in state)
     revoke = enable.call_async(SetBool.Request(data=False))
-    until(lambda: revoke.done() and state[-1].disabled and not state[-1].arm_epoch, 2.)
-    assert revoke.result().success
+    requested = time.monotonic_ns() // 1000
+    until(lambda: revoke.done() and confirmed('pivot', state, requested), 2.)
+    assert revoke.result().success and all(not f.faults for f in state)
     print('PASS DDS signed pivot, zero left encoders, RUN beyond stall budget and revoke')
 node.destroy_node()
 check_startup(Permit, DriveCommand)

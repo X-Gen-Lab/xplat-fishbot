@@ -26,7 +26,7 @@ from std_srvs.srv import SetBool, Trigger
 from tf2_msgs.msg import TFMessage
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
-from ros_processes import NAV_NODES
+from ros_processes import NAV_NODES, confirmed, observe
 
 assert os.environ['ROS_LOCALHOST_ONLY'] == '1' and 1 <= int(os.environ['ROS_DOMAIN_ID']) <= 101
 launch = ['ros2', 'launch', 'fishbot_bringup', 'robot.launch.py']
@@ -46,6 +46,12 @@ state, diag, odom, scan, joints, grid, motion, leakage = [], [], [], [], [], [],
 edges = {}
 base_stamps = set()
 map_stamps = set()
+
+
+def feedback(frame):
+    observe(state, frame)
+
+
 for msg, topic, dest in [(Feedback, '/sim/fishbot/status', state),
                          (DriveCommand, '/sim/fishbot/drive', motion),
                          (Feedback, '/fishbot/status', leakage),
@@ -53,7 +59,7 @@ for msg, topic, dest in [(Feedback, '/sim/fishbot/status', state),
                          (Permit, '/fishbot/permit', leakage),
                          (Odometry, '/odom', odom), (LaserScan, '/scan', scan),
                          (JointState, '/joint_states', joints), (OccupancyGrid, '/map', grid)]:
-    node.create_subscription(msg, topic, dest.append, best)
+    node.create_subscription(msg, topic, feedback if dest is state else dest.append, best)
 node.create_subscription(DiagnosticArray, '/diagnostics',
                          lambda a: diag.extend(s for s in a.status if s.name == 'fishbot/chassis'), best)
 
@@ -136,10 +142,9 @@ def shutdown_navigation():
     for name, item in states.items():
         observed = item.result().current_state
         assert observed.id == State.PRIMARY_STATE_FINALIZED, (name, observed)
-    last = state[-1].sample_us
-    pump(lambda: state[-1].sample_us > last, 2.)
-    assert state[-1].disabled and not state[-1].arm_epoch and not leakage
-    assert all(f.faults == 0 for f in state)
+    readback = time.monotonic_ns() // 1000
+    pump(lambda: confirmed('finalized', state, readback), 2.)
+    assert not leakage and all(not f.faults and f.session_id == state[0].session_id for f in state)
     print('PASS Nav2 finalized', ' '.join(NAV_NODES), flush=True)
 
 
@@ -192,7 +197,21 @@ try:
     # Independently compare motion even if the action reports success after TF loss.
     assert math.hypot(position.x - .55, position.y) <= .13 and not leakage, (position, state[-1:])
     assert all(f.faults == 0 for f in state)
-    # Before the first feedback, STALE with no values is the only valid report.
+    # Require live, advancing map transforms and actual co-sampled measurements.
+    samples = {f.sample_us * 1000 for f in state}
+    assert all(ns(s) % 1000 == 0 for s in scan)
+    shared = samples & base_stamps & set(map(ns, odom)) & set(map(ns, scan)) & set(map(ns, joints))
+    assert len(shared) >= 2 and len(map_stamps) >= 2
+    print('PASS monotonic simulation clock, co-sampled scan/TF/odom/joints', len(shared))
+    assert result(control.call_async(SetBool.Request(data=False))).success
+    revoked = time.monotonic_ns() // 1000
+    pump(lambda: confirmed('navigation', state, revoked), 2.)
+    disabled_at = len(state) - 1
+    print(f'PASS Nav2 NavigateToPose goal 0.55 m, odom {odom[-1].pose.pose.position.x:.3f} m, '
+          f'{len(motion)} drive frames, revoked, no hardware-topic traffic', flush=True)
+    shutdown_navigation()
+    assert all(f.disabled and not f.arm_epoch for f in state[disabled_at:])
+    # Include the entire revoke and lifecycle interval in diagnostic checks.
     observed = False
     for report in diag:
         observed |= bool(report.values)
@@ -202,18 +221,6 @@ try:
         else:
             assert report.level == DiagnosticStatus.STALE, report
     assert observed
-    # Require live, advancing map transforms and actual co-sampled measurements.
-    samples = {f.sample_us * 1000 for f in state}
-    assert all(b.sample_us > a.sample_us for a, b in zip(state, state[1:]))
-    assert all(ns(s) % 1000 == 0 for s in scan)
-    shared = samples & base_stamps & set(map(ns, odom)) & set(map(ns, scan)) & set(map(ns, joints))
-    assert len(shared) >= 2 and len(map_stamps) >= 2
-    print('PASS monotonic simulation clock, co-sampled scan/TF/odom/joints', len(shared))
-    assert result(control.call_async(SetBool.Request(data=False))).success
-    pump(lambda: state[-1].disabled and not state[-1].arm_epoch, 2.)
-    print(f'PASS Nav2 NavigateToPose goal 0.55 m, odom {odom[-1].pose.pose.position.x:.3f} m, '
-          f'{len(motion)} drive frames, revoked, no hardware-topic traffic', flush=True)
-    shutdown_navigation()
 finally:
     child.send_signal(signal.SIGINT)
     try:
