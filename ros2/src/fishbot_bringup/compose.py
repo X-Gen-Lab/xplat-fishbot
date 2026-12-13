@@ -14,7 +14,7 @@ def model(directory, config, simulated):
     tree = ET.parse(here / 'urdf/reference.urdf')
     robot = tree.getroot()
     name = 'simulation' if simulated else 'reference'
-    robot.set('name', f'fishbot_v3_{name}')
+    robot.set('name', f'fishbot_v4_{name}')
     radius = config['simulation']['radius_m']
     track = config['calibration']['track_m']
     length = config['calibration']['wheelbase_m']

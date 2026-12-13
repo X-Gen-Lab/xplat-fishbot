@@ -60,7 +60,7 @@ def check_confirmations(text):
             "wrong feedback session")
 
 
-def check_processes(text):
+def check_lifetimes(text):
     require("process has died" not in text and "Traceback (most recent call last)" not in text,
             "failed ROS child")
     starts = Counter()
@@ -76,6 +76,11 @@ def check_processes(text):
             require(key in active, f"unmatched ROS exit: {key}")
             active.remove(key)
     require(not active, f"missing clean ROS exit: {sorted(active)}")
+    return starts
+
+
+def check_processes(text):
+    starts = check_lifetimes(text)
     check_confirmations(text)
     finalized = [line for line in text.splitlines() if line.startswith("PASS Nav2 finalized")]
     require(finalized == ["PASS Nav2 finalized " + " ".join(NAV_NODES)],

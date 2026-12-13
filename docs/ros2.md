@@ -145,3 +145,65 @@ V3 的 Feedback 追加两组 3×3 协方差和融合标记。两端需从同一�
 Humble CDR 含封装头的消息长度由测试核对。反馈 280 B，许可及驱动各 52 B。V3 修复版在原尾部追加 off_failed、timing_failed、fault_write_mask、off_failures、timing_faults，诊断保留失联前最后一帧的历史。所有发送端、接收端与类型支持须一起重建。Humble 生成器的十进制上限小于 binary32 的最大值，可往返的速度分量绝对值上限取下一档 `0x1.fffffcp+127`。越界或非有限值清除该来源的缓存，活动来源立即撤销。
 50 Hz 反馈和 20 Hz 控制分别对应 14.0 与 1.04 kB/s 的序列化载荷上限。
 这些数值不含协议开销、重传或发现流量。
+
+## V4 浏览器与虚拟导航
+
+浏览器通过[本机服务](../scripts/mobile.sh)使用同一份[手机协议](mobile-protocol.md)。
+以下运行域只连接同一台 Linux 主机上的虚拟机器人。命令行应使用系统
+Python 3.10 和 ROS Humble，构建页面还需要 [Web 锁定工具链](../scripts/web.sh)。
+运行前关闭同域旧图。令两个终端中的 `out` 指向上述 `ros_check.sh` 完成的同一目录。
+
+```bash
+source /opt/ros/humble/setup.bash
+source "$out/install/setup.bash"
+export ROS_LOCALHOST_ONLY=1 ROS_DOMAIN_ID=81
+# 在空域自动执行一次真实 WebSocket、ROS 2、Nav2、撤权和退出复验。
+bash scripts/mobile.sh --test-ros
+# 复验退出后，在终端一启动交互图。
+ros2 launch fishbot_bringup robot.launch.py mode:=simulation stack:=navigation
+```
+
+终端二同样加载环境及域，在仓库根执行 `bash scripts/mobile.sh --ros`。
+用浏览器打开 `http://127.0.0.1:8765/`，等待 SLAM 地图、位姿和导航服务出现。
+先取得租约，保持禁能静止。在地图选取目标，建议在虚拟房间从 (0,0)
+选择 (0.55,0)，再提交。手动控制另走零速 ARM，导航自行等待对应零速
+ARMED 反馈。取消后必须等旧动作终止、下游规划速度停止、底盘反馈禁能，
+重新取得租约再手动控制。退出前先取消并确认禁能，再停 Web 进程，
+最后按上文的生命周期顺序退出导航图。
+
+### 控制来源和时钟
+
+- [C 适配器](../integrations/ros/external.c)与[rclpy 客户端](../integrations/ros/gateway.py)
+  共用一个串行通信线程和单槽，撤销优先。同一 `Feedback.msg` 经
+  [生成器](../integrations/ros/fields.py)生成本机 ABI，启动时按安装后的
+  消息逐项核对。观测必须有新采集时刻和推进的周期。网关在 150 ms
+  处判失联，申请租约前还检查 100 ms 连续静止计数和禁能。目标轮速、
+  占空比和电池未在原消息中提供，对外为 null。
+- `/sim/fishbot/mobile/` 下的 permit、drive、navigation、heartbeat、active
+  只在虚拟桥接入。手机不发布最终的底盘话题。原桥统一处理 ROS 手动、
+  导航和手机请求，仍然是唯一许可和速度发布者。手动请求转发原会话、
+  空闲令牌或 ARM 代次、序号和原始签发时刻。连续发包间隔至少 50 ms，
+  中间只保留最新合格命令。停机清队，晚到帧不能延长有效期。
+  上一条 ACK 的票据可能已消耗近一周期，浏览器在两次输入间独立取票。
+- 导航许可和网关心跳分开。仅匹配的动作进入 ACTIVE 后才转发规划速度。
+  ARMED 后等待首条规划输出最多 1.5 s，期间只能根据新心跳发零速。
+  网关心跳或规划速度断流 150 ms 时桥撤权。客户端 TIME_SYNC 中断
+  300 ms 时移动服务撤销租约。桥和客户端都不替代底盘最终的截止判断。
+  无时间戳的 Twist 仍只能证明本地接收时间。仿真域要求可信、单一的
+  Nav2 发布方，不能从 Twist 推断其动作代次。
+- 软件停止优先独立请求底盘撤权，再异步等待 `NavigateToPose` 终态。
+  另查 FollowPath 子动作、规划速度至少 150 ms 无新样本、同一会话在撤销
+  后的新 STOP 或新令牌 IDLE 禁能反馈。未完成清理前保留控制屏障。
+  取消失败、3 s 清理超时或网关异常退出时禁止自动接管，须先检查图中
+  的实际动作与禁能状态，必要时重新启动整套虚拟图。虚拟图中 Humble
+  的行为树子动作 RPC 等待取 100 ms，覆盖 20 Hz 控制器的两个周期。
+  默认 20 ms 曾在取消时先于 FollowPath 返回。该参数不参与运动命令过期。
+- NAVIGATION 中 `pose` 使用实时 map→odom 变换和同一反馈的 odom 位姿。
+  `/map` 至多 32768 个栅格，原点按 [x,y,yaw]，数据按行从底部递增。
+  `/plan` 至多 512 点。地图每秒至多传一次，省略字段时保留上次地图，
+  失效时显式传 null。地图和路径两秒过期，定位 500 ms 过期。
+  应答接纳目标后，终态仍由动作结果和独立禁能证据决定。
+
+`--ros` 只选择现有差速仿真图，要求本机隔离域，拒绝把实物状态话题作为
+仿真反馈源。正式设备未签收且没有独立网络信任证据，不能用于无线运动验收。
+ROS 实物桥和 Agent 的原有观察、失步与撤销合同继续适用。

@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <package format="3">
   <name>fishbot_interfaces</name>
-  <version>3.0.0</version>
+  <version>4.0.0</version>
   <description>FishBot fixed-size control and feedback frames</description>
   <maintainer email="maintainer@example.invalid">FishBot application team</maintainer>
   <license>NOASSERTION</license>

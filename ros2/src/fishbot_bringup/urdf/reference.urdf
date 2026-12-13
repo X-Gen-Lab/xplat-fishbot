@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <!-- Reference dimensions for visualization only. Replace with measured extrinsics. -->
-<robot name="fishbot_v3_reference">
+<robot name="fishbot_v4_reference">
   <link name="base_link">
     <visual><origin xyz="0 0 0.085"/><geometry><box size="0.28 0.155 0.075"/></geometry>
       <material name="teal"><color rgba="0.03 0.45 0.5 1"/></material></visual>
