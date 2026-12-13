@@ -139,6 +139,7 @@ typedef struct {
 } httpd_req_t;
 typedef struct {
     struct {
+        bool lru_purge_enable;
         unsigned core_id, stack_size, max_open_sockets;
         unsigned recv_wait_timeout, send_wait_timeout;
     } httpd;
@@ -162,6 +163,7 @@ typedef struct {
 } httpd_ws_frame_t;
 #define HTTPD_SSL_CONFIG_DEFAULT()                                             \
     { 0 }
+int httpd_sess_trigger_close(int server, int fd);
 #define httpd_req_to_sockfd(req)    ((req)->fd)
 #define httpd_ws_get_fd_info(h, fd) HTTPD_WS_CLIENT_WEBSOCKET
 #define httpd_resp_set_type(r, t)   ESP_OK

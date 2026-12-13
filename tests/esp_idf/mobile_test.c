@@ -16,6 +16,7 @@
 unsigned s_mode;
 static const char* s_case;
 static char s_key[24], s_input[600], s_output[FB_OUTPUT];
+static bool s_page_closed;
 static bool s_reset, s_busy, s_external, s_cross, s_closed;
 static unsigned s_commits, s_stops, s_delay, s_sends, s_queued, s_starts;
 static int s_net;
@@ -251,8 +252,15 @@ int fb_test_shutdown(int fd) {
     return 0;
 }
 
+int httpd_sess_trigger_close(int server, int fd) {
+    assert(server == 1 && fd == 42);
+    s_page_closed = true;
+    return ESP_OK;
+}
+
 int httpd_ssl_start(int* server, httpd_ssl_config_t* cfg) {
     ++s_starts;
+    assert(!cfg->httpd.lru_purge_enable);
     assert(cfg->httpd.core_id == 0 && cfg->httpd.max_open_sockets == 2);
     assert((cfg->transport_mode == HTTPD_SSL_TRANSPORT_INSECURE) ==
            test("dev"));
@@ -392,7 +400,7 @@ int main(int argc, char** argv) {
         return 0;
     }
     httpd_req_t req = {.handle = 1, .fd = 42};
-    assert(s_home->handler(&req) == ESP_OK);
+    assert(s_home->handler(&req) == ESP_OK && s_page_closed);
     s_external = true;
     assert(s_home->handler(&req) == ESP_FAIL);
     s_external = false;

@@ -71,11 +71,14 @@ static esp_err_t home(httpd_req_t* req) {
     if (!local(req, false) ||
         httpd_resp_set_type(req, "text/html; charset=utf-8") != ESP_OK ||
         httpd_resp_set_hdr(req, "Content-Encoding", "gzip") != ESP_OK ||
+        httpd_resp_set_hdr(req, "Connection", "close") != ESP_OK ||
         httpd_resp_set_hdr(req, "Cache-Control", "no-store") != ESP_OK ||
         httpd_resp_set_hdr(req, "X-Frame-Options", "DENY") != ESP_OK ||
         httpd_resp_set_hdr(req, "X-Content-Type-Options", "nosniff") != ESP_OK)
         return ESP_FAIL;
-    return httpd_resp_send(req, (const char*)start, end - start);
+    if (httpd_resp_send(req, (const char*)start, end - start) != ESP_OK)
+        return ESP_FAIL;
+    return httpd_sess_trigger_close(req->handle, httpd_req_to_sockfd(req));
 }
 
 /** \brief           Reject cross-site upgrades before any service data. */
@@ -214,6 +217,7 @@ static bool start_server(bool secure) {
     cfg.httpd.core_id = 0;
     cfg.httpd.stack_size = 12288;
     cfg.httpd.max_open_sockets = FB_WEB_LIMIT;
+    cfg.httpd.lru_purge_enable = false;
     cfg.httpd.recv_wait_timeout = 2;
     cfg.httpd.send_wait_timeout = 2;
     cfg.tls_handshake_timeout_ms = 3000;
