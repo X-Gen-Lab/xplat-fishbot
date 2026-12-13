@@ -61,6 +61,62 @@ def schedule(cfg, case):
         yield f"{vx} {vy} {wz} {EVENTS.index(active)}"
 
 
+def verify_schedule(case, rows, check):
+    """Observe actual port inputs and MCU acceptance, independent of event IDs."""
+    delay = case.get("latency_ticks", 0)
+    event = case.get("event")
+    for n, r in enumerate(rows):
+        active = event if n == AT or (AT < n < AT + 100 and event in
+                 {"brake", "load", "slip", "sensors", "stall", "silence"}) else None
+        combined = active == "multiple"
+        session = 1 if event != "disconnect" or n < AT else int(n >= 270) * 2
+        expect = dict(session=session, enable=n == 12 or (n == 350 and session == 2),
+                      mecanum=case.get("x", False), jitter=case.get("jitter_us", 0),
+                      load={"brake": .65, "load": .35}.get(active, 0),
+                      slip=.4 if active == "slip" else 0, stalled=active == "stall",
+                      missed=active == "miss", emergency=active == "emergency",
+                      invalid=4 if active == "encoder" else 0,
+                      fail_write=3 if combined or active == "write" else 0,
+                      cancel_after=2 if active == "cancel" else 0,
+                      off_failure=combined, off_failed=combined,
+                      off_failures=event == "multiple" and n >= AT,
+                      cost=2700 if active == "slow" else 15)
+        if active in {"multiple", "sensors"}:
+            check(r["imu"] == 2 and r["sonar"] == 3 and not r["fused"] and
+                  r["imu_seq"] == rows[n-1]["imu_seq"] and
+                  r["sonar_seq"] == rows[n-1]["sonar_seq"], f"sensor loss {n}")
+        elif n:
+            check(not r["imu"] and r["imu_seq"] == rows[n-1]["imu_seq"] + 1,
+                  f"IMU recovery {n}")
+        if event in {"multiple", "sensors"} and n == AT + (1 if event == "multiple" else 100):
+            check(any(q["sonar_seq"] > rows[n-1]["sonar_seq"] and q["sonar"] == 0
+                      for q in rows[n:n+11]), f"sonar recovery {n}")
+        drive = (n >= 14 + delay and n % 4 == 2 and active != "silence"
+                 or active in {"duplicate", "stale"})
+        sent = n - delay
+        if drive:
+            x, y, w = case.get("cmd", (.1, 0, 0))
+            profile = case.get("profile")
+            if profile == "ramp":
+                x *= min(1, sent / 180)
+            if profile == "sine":
+                y, w = .025 * math.sin(sent * .02), .06 * math.cos(sent * .03)
+            if sent >= AT and profile in {"reverse", "stop"}:
+                x = -x if profile == "reverse" else 0
+            seq = rows[n-1]["accepted"] if active == "duplicate" else sent + 1
+            expect.update(req_x=x, req_y=y, req_w=w, seq=seq, age=delay * 10000,
+                          deadline=1000000 + sent * 10000 + (0 if active == "stale" else 150000))
+            if r["state"] == 3:
+                check(r["accepted"] == seq, f"unaccepted drive {n}")
+        expect["drive"] = drive
+        for key, value in expect.items():
+            check(r[key] == value, f"step {n} {key}: {r[key]} != {value}")
+    if event in {"multiple", "write"}:
+        check(all(r["first_mask"] == 3 for r in rows[AT:]), "lost commit progress")
+    if event in {"miss", "slow"}:
+        check(all(r["timing_faults"] >= 1 for r in rows[AT:]), "lost timing fault")
+
+
 def evaluate(name, case, rows):
     def check(ok, message):
         require(ok, f"{name}: {message}")
@@ -68,6 +124,7 @@ def evaluate(name, case, rows):
     def state(row):
         return int(row["state"])
 
+    verify_schedule(case, rows, check)
     check(all(state(r) in (1, 2) and r["disabled"] for r in rows[:14]),
           "unsafe boot or handshake")
     check(all(a["clock_us"] <= b["us"] <= b["clock_us"] for a, b in zip(rows, rows[1:])),
@@ -182,7 +239,7 @@ def main(out):
     config = (ROOT / "simulation/scenarios.json").read_bytes()
     (out / "scenarios.json").write_bytes(config)
     cfg = json.loads(config)
-    results, samples = {}, []
+    results, samples, traces = {}, [], {}
     start = time.monotonic()
     for name, case in cfg["cases"].items():
         inputs = ("\n".join(schedule(cfg, case)) + "\n").encode()
@@ -198,21 +255,23 @@ def main(out):
         require(len(rows) == cfg["steps"], "short trace")
         replay = subprocess.run([runner], input=inputs, capture_output=True, check=True)
         require(replay.stdout == run.stdout, "non-deterministic replay: " + name)
-        if name == "straight":
-            straight = rows
+        traces[name] = rows
         results[name] = evaluate(name, case, rows)
         results[name]["sha256"] = hashlib.sha256(run.stdout).hexdigest()
         print("PASS SIL", name, results[name]["timeline"])
     elapsed = time.monotonic() - start
-    # Reject a working trace from the wrong scenario, even if it reaches RUN.
+    rejected = 0
     for name, case in cfg["cases"].items():
-        if name != "straight":
-            try:
-                evaluate(name, case, straight)
-            except ValueError:
-                continue
-            raise ValueError(f"{name}: accepted an unrelated straight run")
+        for other, trace in traces.items():
+            if name != other:
+                try:
+                    evaluate(name, case, trace)
+                except ValueError:
+                    rejected += 1
+                else:
+                    raise ValueError(f"{name}: accepted unrelated {other} trace")
     print("PASS SIL mismatched straight trace rejected by all other scenarios")
+    print("PASS SIL rejected ordered mismatches", rejected)
     samples.sort()
     timings = {f"p{p}_ns": samples[math.ceil(len(samples)*p/100)-1] for p in [50,95,99,100]}
     timings.update(steps=len(samples), deadline_misses=sum(t >= 10000000 for t in samples),

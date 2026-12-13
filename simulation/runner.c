@@ -36,7 +36,10 @@ int main(void) {
          "x,y,yaw,est_x,est_y,est_yaw,vx,vy,wz,var_yaw,"
          "t0,t1,t2,t3,w0,w1,w2,w3,d0,d1,d2,d3,u0,u1,u2,u3,"
          "range_m,gyro_radps,elapsed_us,clock_us,odom_valid,body_vx,body_vy,"
-         "body_wz");
+         "body_wz,session,enable,drive,seq,accepted,deadline,age,req_x,req_y,"
+         "req_w,load,slip,stalled,invalid,missed,emergency,fail_write,"
+         "cancel_after,off_failure,cost,off_failed,off_failures,first_mask,"
+         "timing_faults,imu_seq,sonar_seq,mecanum,jitter");
     for (unsigned i = 0; i < count; ++i) {
         fb_planar_t cmd;
         unsigned fault;
@@ -109,10 +112,21 @@ int main(void) {
                 printf(",%.10g", value);
             }
         }
-        printf(",%.8g,%.8g,%llu,%llu,%d,%.10g,%.10g,%.10g\n", p.range_m, p.gyro,
+        printf(",%.8g,%.8g,%llu,%llu,%d,%.10g,%.10g,%.10g", p.range_m, p.gyro,
                (unsigned long long)(p.clock_us - p.now),
                (unsigned long long)p.clock_us, c->odom_valid, p.body.x,
                p.body.y, p.body.yaw);
+        printf(",%u,%d,%d,%llu,%llu,%llu,%u,%.17g,%.17g,%.17g", session,
+               m.has_enable, m.has_drive, (unsigned long long)m.drive.seq,
+               (unsigned long long)c->last_seq,
+               (unsigned long long)m.drive.deadline, m.drive.source_age_us,
+               m.drive.velocity.x, m.drive.velocity.y, m.drive.velocity.yaw);
+        printf(",%.17g,%.17g,%u,%u,%d,%d,%u,%u,%d,%u,%d,%u,%u,%u,%u,%u,%d,%u\n",
+               p.load, p.slip[0], p.stalled, p.invalid, p.missed, m.emergency,
+               p.fail_write, p.cancel_after, p.off_failure, p.cost_us,
+               c->off_failed, c->off_failures, c->fault_write_mask,
+               c->timing_faults, p.readings.imu_seq, p.readings.sonar_seq,
+               c->cfg.g.type == FB_MECANUM_X, p.jitter_us);
     }
     return 0;
 }

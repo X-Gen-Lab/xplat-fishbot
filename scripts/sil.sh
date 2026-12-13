@@ -9,3 +9,4 @@ out=${1:-build/sil}
 mkdir -p "$out"
 python3 -B scripts/check_reference.py
 python3 -B simulation/run.py "$out"
+python3 -B tests/low_speed.py "$out"
