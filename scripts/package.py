@@ -362,8 +362,9 @@ def bundle(dest, evidence=None):
                     json_file(root / "checks.json")["evidence"] == hashes, "receipt changed")
         (root / "RELEASE.md").write_text(
             f"# FishBot {version} 内部软件验证候选\n\n"
-            f"源码提交 `{commit}`。固件未签收，`commissioned=false`，禁止驱动。\n\n"
-            "本包仅供本地软件验证。独立审核、QA、远端 CI 与发行授权必须另行确认。"
+            f"源码提交 `{commit}`。本包用于离线验证，禁止用于实车驱动。\n\n"
+            "本车独立 Mobile 固件在专用配置和授权下可产生驱动输出，即使 `commissioned=false`。"
+            "独立审核、QA、远端 CI 与发行授权必须另行确认。"
             "板级 M2 起转、轮位、超声、IMU、真实网络和负载均未签收。"
             "配置、程序与 ROS 2 同源，完整重建说明见源码包的 README.md 和 docs/build.md。"
             "SPDX 列出直接锁定源码，实际链接库详见四个 MAP，许可范围见 notices。\n\n"
