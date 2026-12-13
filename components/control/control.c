@@ -252,15 +252,8 @@ static bool effective(const fb_controller_t* c, double duty) {
     return fabs(duty) * FB_DUTY_TICKS >= 1 && fabs(duty) > c->cfg.deadband;
 }
 
-/** \brief           Saturate time since confirmed effective writes. */
-static void charge(fb_controller_t* c, int i, uint64_t span) {
-    c->stall_us[i] = span > UINT32_MAX - c->stall_us[i]
-                         ? UINT32_MAX
-                         : c->stall_us[i] + (uint32_t)span;
-}
-
-/** \brief           Count only time under a previously committed demand. */
-static void progress(fb_controller_t* c, int i, uint64_t now) {
+/** \brief           Integrate the old command through a sample or write. */
+static void accrue(fb_controller_t* c, int i, uint64_t now) {
     bool driven = effective(c, c->duty[i]);
     uint64_t span = now - c->applied_at[i];
     double dt = span * 1e-6;
@@ -282,23 +275,30 @@ static void progress(fb_controller_t* c, int i, uint64_t now) {
             goal < start && dt > c->cfg.min_tau_s ? goal : (start + end) * .5;
         speed = fmin(speed, fmax(0., average));
     }
+    if (driven) {
+        c->stall_distance[i] += speed * dt;
+        c->stall_us[i] = span > UINT32_MAX - c->stall_us[i]
+                             ? UINT32_MAX
+                             : c->stall_us[i] + (uint32_t)span;
+    }
+    c->applied_at[i] = now;
+}
+
+/** \brief           Consume each encoder observation only at sample time. */
+static void progress(fb_controller_t* c, int i, uint64_t now) {
+    accrue(c, i, now);
     if (c->quiet_us[i] >= 50000 || c->direction[i] * c->measured[i] > 0) {
         c->stall_us[i] = 0;
         c->stall_distance[i] = 0;
         if (c->quiet_us[i] >= 50000 && c->supported_mps[i] > 0)
             c->supported_mps[i] = 0;
-    } else if (driven) {
-        c->stall_distance[i] += speed * dt;
-        charge(c, i, span);
     }
-    c->applied_at[i] = now;
 }
 
 /** \brief           Stage PI state until every channel commits. */
 static bool compute(fb_controller_t* c, uint32_t dt, uint64_t now,
-                    double integral[4], double duty[4]) {
+                    double target[4], double integral[4], double duty[4]) {
     const fb_calibration_t* g = &c->cfg;
-    double* target = c->target;
     for (int i = 0; i < 4; ++i)
         progress(c, i, now);
     if (!fb_plan_step(&c->planner, &g->g, &g->limits, c->cmd, target)) {
@@ -404,7 +404,7 @@ static bool guard(fb_controller_t* c, const fb_feedback_t* s,
 
 void fb_control_step(fb_controller_t* c, const fb_feedback_t* s,
                      const fb_mailbox_t* m, const fb_actuator_t* a) {
-    double integral[4] = {0}, duty[4] = {0};
+    double target[4], integral[4] = {0}, duty[4] = {0};
     bool already_late;
     uint64_t now = s->end;
     uint64_t dt = now >= c->previous ? now - c->previous : 0;
@@ -435,7 +435,8 @@ void fb_control_step(fb_controller_t* c, const fb_feedback_t* s,
     c->previous = now;
     c->prev_release = s->release;
     supervise(c, m, now);
-    if (c->state != FB_RUN || !compute(c, (uint32_t)dt, now, integral, duty))
+    if (c->state != FB_RUN ||
+        !compute(c, (uint32_t)dt, now, target, integral, duty))
         goto off;
     if (!guard(c, s, a))
         goto off;
@@ -449,14 +450,11 @@ void fb_control_step(fb_controller_t* c, const fb_feedback_t* s,
         c->write_mask |= 1u << i;
         if (!guard(c, s, a))
             goto off;
-        bool was_driven = effective(c, c->duty[i]);
-        bool driven = effective(c, duty[i]);
-        if (driven && !was_driven)
-            c->applied_at[i] = c->checked_us;
-        if (!driven && was_driven)
-            charge(c, i, c->checked_us - now);
+        /* The previous target and duty own the entire hold, including
+         * the interval between feedback and this write acknowledgement. */
+        accrue(c, i, c->checked_us);
         if (duty[i]) {
-            int sign = c->target[i] > 0 ? 1 : -1;
+            int sign = target[i] > 0 ? 1 : -1;
             if (c->cfg.min_gain_mps > 0 && c->direction[i] &&
                 sign != c->direction[i]) {
                 /* During unpowered decay the speed magnitude decreases.
@@ -468,6 +466,7 @@ void fb_control_step(fb_controller_t* c, const fb_feedback_t* s,
             c->direction[i] = sign;
         }
     }
+    memcpy(c->target, target, sizeof target);
     memcpy(c->duty, duty, sizeof duty);
     memcpy(c->integral, integral, sizeof integral);
     c->disabled = false;

@@ -19,7 +19,7 @@ typedef struct {
     fb_mailbox_t m;
     fb_feedback_t f;
     unsigned fail_at, writes, revoke_at, off_count;
-    uint64_t time, cost;
+    uint64_t time, cost, first_cost;
     bool refuse_off, first_off_fail;
     uint64_t off_cost;
     unsigned calls, rewind;
@@ -56,7 +56,7 @@ static bool revoked(void* v) {
 static bool write_wheel(void* v, unsigned i, double duty) {
     fb_rig_t* r = v;
     assert(i == r->writes && isfinite(duty) && fabs(duty) <= r->c.cfg.max_duty);
-    r->time += r->cost;
+    r->time += !i && r->first_cost ? r->first_cost : r->cost;
     return ++r->writes != r->fail_at;
 }
 
@@ -609,6 +609,22 @@ static void stall_budget(void) {
         held += r.time - committed;
         assert(r.c.state == FB_RUN && !r.c.duty[3]);
         assert(r.c.stall_us[3] == held && held <= 300000);
+    }
+    assert(r.c.disabled && r.c.reason == FB_STALLED && !r.c.timing_faults);
+    arm(&r);
+    r.first_cost = 9750;
+    r.cost = 1;
+    held = 0;
+    for (int pulse = 0; pulse < 40; ++pulse) {
+        send(&r, .05);
+        step(&r);
+        if (r.c.state != FB_RUN)
+            break;
+        send(&r, 0);
+        step(&r);
+        held += FB_PERIOD_US;
+        assert(r.c.stall_us[0] == held && held <= 300000);
+        assert(r.c.stall_distance[0] >= r.c.cfg.g.meters_per_count[0]);
     }
     assert(r.c.disabled && r.c.reason == FB_STALLED && !r.c.timing_faults);
     puts("PASS observable stall budget with jitter and delayed zero writes");
