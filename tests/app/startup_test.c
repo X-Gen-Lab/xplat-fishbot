@@ -14,6 +14,7 @@
 #include "mailbox.h"
 #include "mock_sdk.h"
 #include <setjmp.h>
+#include <stdarg.h>
 #include <string.h>
 
 void app_main(void);
@@ -24,6 +25,7 @@ xp_idf_gpio xp_device_status_led;
 static const char* s_case;
 static jmp_buf s_yield;
 static uint64_t s_now = 500000;
+static unsigned s_first_reports;
 static unsigned s_opens, s_closes, s_releases, s_off, s_logs;
 static unsigned s_deletes, s_wakes, s_notifies, s_queue_releases;
 static bool s_in_worker, s_started, s_ros, s_timer_leak_reported;
@@ -40,6 +42,13 @@ static bool fail(const char* name) {
 void fb_test_log(const char* tag, const char* format, ...) {
     assert(!s_in_worker && tag && format);
     ++s_logs;
+    if (fail("cycle-wrap") && strstr(format, "first=%lu")) {
+        va_list args;
+        va_start(args, format);
+        assert(va_arg(args, unsigned long) == 0);
+        va_end(args);
+        ++s_first_reports;
+    }
     if (strstr(format, "timer cleanup failed")) {
         s_timer_leak_reported = true;
     }
@@ -77,7 +86,8 @@ void fb_drive_sample(fb_feedback_t* sample) {
     sample->end = s_now + 20;
     s_now += 30;
     sample->count[1] = 100;
-    sample->valid = fail("partial") ? 13 : 15;
+    sample->valid =
+        fail("partial") || (fail("cycle-wrap") && s_wakes == 2) ? 13 : 15;
 }
 
 bool xp_idf_i2c_init(const xp_idf_i2c* bus) {
@@ -174,7 +184,8 @@ unsigned ulTaskNotifyTake(int clear, int wait) {
         fb_readings_t sensors;
         s_in_worker = false;
         assert(fb_snapshot(&first, &sensors));
-        assert(first.cycle == 1 && !first.valid && !first.odom_valid);
+        assert(first.cycle == (fail("cycle-wrap") ? 0u : 1u) && !first.valid &&
+               !first.odom_valid);
         s_in_worker = true;
         if (fail("timeout")) {
             s_now += 5000;
@@ -316,6 +327,8 @@ static void check_worker(void) {
     assert(panel.boot == FB_WORKER_READY && !panel.permitted);
     assert(!fb_snapshot(&copy, &values));
     s_in_worker = true;
+    if (fail("cycle-wrap"))
+        ((fb_controller_t*)s_task_arg)->cycle = UINT32_MAX;
     if (setjmp(s_yield) == 0) {
         s_task(s_task_arg);
         assert(false);
@@ -356,6 +369,11 @@ static void check_worker(void) {
         assert(copy.worst_us == (fail("late-rewind") ? 10010u
                                  : fail("copy-late") ? 10001u
                                                      : 30u));
+    } else if (fail("cycle-wrap")) {
+        assert(copy.state == FB_FAULT && copy.reason == FB_BAD_SAMPLE);
+        assert(copy.cycle == 1 && s_first_reports == 1);
+        fb_control_report();
+        assert(s_first_reports == 2);
     } else if (timing || fail("partial") || fail("off")) {
         assert(copy.state == FB_FAULT && !copy.valid);
         assert(copy.reason == (timing            ? FB_TIMING

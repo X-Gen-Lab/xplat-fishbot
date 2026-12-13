@@ -34,6 +34,7 @@ static fb_boot_t s_boot = FB_STARTING;
 static fb_control_snapshot_t s_snapshots[2];
 static unsigned s_visible;
 static fb_fault_trace_t s_first_fault;
+static bool s_has_first_fault;
 static uint32_t s_latency[101];
 static uint32_t s_worst_wake, s_worst_sample, s_worst_work, s_worst_copy;
 static esp_err_t s_timer_cleanup;
@@ -157,7 +158,8 @@ static void publish(fb_controller_t* c, const fb_feedback_t* sample,
         if (s_latency[bucket] != UINT32_MAX)
             ++s_latency[bucket];
     }
-    if (!s_first_fault.cycle && c->state == FB_FAULT) {
+    if (!s_has_first_fault && c->state == FB_FAULT) {
+        s_has_first_fault = true;
         s_first_fault = (fb_fault_trace_t){
             c->cycle,    wakes, sample->release, sample->start,
             sample->end, prior, c->checked_us};
@@ -309,6 +311,7 @@ static void report_timing(void) {
     unsigned wake = s_worst_wake, span = s_worst_sample;
     unsigned work = s_worst_work, copy = s_worst_copy;
     fb_fault_trace_t f = s_first_fault;
+    bool has_first_fault = s_has_first_fault;
     const fb_control_snapshot_t* current = &s_snapshots[s_visible];
     uint32_t off_failures = current->off_failures;
     uint32_t timing_faults = current->timing_faults;
@@ -344,7 +347,7 @@ static void report_timing(void) {
     if (cleanup != ESP_OK) {
         ESP_LOGE("timing", "timer cleanup failed=%d", cleanup);
     }
-    if (f.cycle) {
+    if (has_first_fault) {
         ESP_LOGE("timing",
                  "reason=%u first_mask=%u off_failed=%u "
                  "off_failures=%lu timing_faults=%lu sw_off=%u",
