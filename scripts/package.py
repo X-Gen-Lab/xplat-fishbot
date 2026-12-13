@@ -201,7 +201,10 @@ def validate(evidence, current, records):
                 for file, signature in records["mobile"]["web"].items():
                     require(signature + "  " + file in text, "different web bundle")
             if key == "integration":
-                require("PASS connections 1000 " in text and "PASS concurrent claims" in text and
+                require("PASS two gateway instances" in text and
+                        "PASS WebSocket 511/512 accepted and 513 refused" in text and
+                        "PASS RUN and disabled feedback us" in text and
+                        "PASS connections 1000 " in text and "PASS concurrent claims" in text and
                         text.count("PASS motion ") == 5 and text.count("PASS fault ") == 5,
                         "missing mobile motion, reconnect or fault results")
             if key == "browser":

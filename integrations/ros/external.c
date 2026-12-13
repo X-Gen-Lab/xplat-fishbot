@@ -109,11 +109,12 @@ bool fb_external_feedback(const fb_ros_feedback_t* sample, size_t size) {
              sample->sample_us - s_frame.sample_us >= 50000 ||
              memcmp(sample->counts, s_frame.counts, sizeof sample->counts))
         s_quiet = sample->sample_us;
+    /* Another DDS reader can still hold the previous idle sample.
+       Keep exclusion through its full lifetime and a new quiet interval. */
     if (s_cutover && !s_navigating && sample->sample_us > s_cutover &&
-        sample->disabled && !sample->arm_epoch &&
-        (sample->state == FB_STOP || sample->state == FB_FAULT ||
-         (sample->state == FB_IDLE &&
-          (sample->session_id != s_session || sample->idle_token != s_token))))
+        sample->sample_us - s_cutover >= 150000 && s_quiet &&
+        sample->sample_us - s_quiet >= 100000 && !sample->arm_epoch &&
+        (sample->session_id != s_session || sample->idle_token != s_token))
         release();
     s_frame = *sample;
     s_visible = true;
@@ -180,16 +181,19 @@ bool fb_external_submit(const fb_mailbox_t* mail) {
     if (s_observe)
         return false;
     if (mail->revoke || mail->emergency) {
-        if (s_hold >= 0 && !s_cutover)
+        if (s_hold >= 0 && !s_cutover) {
+            s_token = s_frame.idle_token;
             s_cutover = clock_us();
+            s_quiet = 0;
+        }
         s_action = FB_WITHDRAW;
         return true;
     }
     if (!mail->has_enable && !mail->has_drive)
         return s_action == FB_EMPTY && s_visible && s_frame.commissioned &&
                s_frame.session_id == mail->session && !s_navigating &&
-               s_frame.state == FB_IDLE && s_frame.disabled &&
-               s_frame.idle_token &&
+               s_frame.state == FB_IDLE && s_frame.disabled && s_quiet &&
+               s_frame.sample_us - s_quiet >= 100000 && s_frame.idle_token &&
                recent(s_frame.sample_us, clock_us(), 150000) && reserve();
     if (s_hold < 0 || s_cutover || s_session != mail->session)
         return false;

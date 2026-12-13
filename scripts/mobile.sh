@@ -37,6 +37,9 @@ if [[ ${1:-} == --test-ros ]]; then
 fi
 if [[ ${1:-} == --test ]]; then
     shift
+    if [[ " $* " != *" --only-stability "* ]]; then
+        "$python" -B tests/mobile/reservation.py
+    fi
     exec "$python" -B tests/mobile/integration.py "$@"
 fi
 if [[ " $* " != *" --headless "* ]]; then

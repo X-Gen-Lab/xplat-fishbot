@@ -77,6 +77,7 @@ def source_us(stamp):
 class Bridge(Node):
     virtual = False
     reservation = None
+    parked_since = 0
     nav_guard = None
     nav_active = False
     heartbeat = 0
@@ -277,6 +278,7 @@ class Bridge(Node):
     def stop(self):
         session = self.state.session_id if self.state else 0
         if not self.revoking:
+            self.parked_since = 0
             self.revoke_at = self.source_now()
             self.revoke_session = session
             self.revoke_token = self.state.idle_token if self.state else 0
@@ -302,6 +304,9 @@ class Bridge(Node):
             res.success, res.message = False, 'requires commissioned idle, fresh zero and source health'
             return res
         if self.virtual:
+            if self.reservation:
+                res.success, res.message = False, 'waiting for post-revoke quiet interval'
+                return res
             # Atomic with CLAIM_CONTROL in the Linux adapter. Active until
             # newer disabled feedback, even if the enable reply is delayed.
             try:
@@ -393,10 +398,18 @@ class Bridge(Node):
                                             f.idle_token != self.revoke_token)
             if f.state in (4, 5) or new_idle:
                 self.revoking = False
-                if self.reservation:
-                    self.reservation.close()
-                    self.reservation = None
                 self.frames.clear()
+        if self.reservation and not self.source and f.sample_us > self.revoke_at:
+            if not (f.state == IDLE and f.disabled and not f.arm_epoch and f.idle_token
+                    and f.odom_valid and not f.faults and not any(f.wheel)
+                    and (f.session_id != self.revoke_session or f.idle_token != self.revoke_token)):
+                self.parked_since = 0
+            elif (not self.parked_since or not old or f.session_id != old.session_id
+                  or f.sample_us - old.sample_us >= 50000 or tuple(f.counts) != tuple(old.counts)):
+                self.parked_since = f.sample_us
+            elif f.sample_us - self.parked_since >= 100000 and f.sample_us - self.revoke_at >= 150000:
+                self.reservation.close()
+                self.reservation = None
         if self.source:
             if (not self.healthy() or f.state not in (IDLE, ARMED, RUN)
                     or (self.source in ('nav', 'mobile_nav') and not self.nav_ok())):
