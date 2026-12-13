@@ -4,10 +4,12 @@ import os
 import signal
 import subprocess
 import time
+from pathlib import Path
 
 import rclpy
+from ament_index_python.packages import get_package_prefix
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus
-from fishbot_interfaces.msg import Feedback, Permit
+from fishbot_interfaces.msg import DriveCommand, Feedback, Permit
 from geometry_msgs.msg import Twist
 from rclpy.qos import qos_profile_sensor_data as best
 from sensor_msgs.msg import JointState, Range
@@ -89,6 +91,41 @@ def arm():
     print('PASS fresh session', f.session_id, 'request', ack.request_id, 'epoch', f.arm_epoch)
 
 
+def check_startup(first, second):
+    """A partial navigation graph cannot start the virtual time series."""
+    global node, state
+    node = rclpy.create_node('fishbot_startup_qa')
+    state = []
+    node.create_subscription(Feedback, '/sim/fishbot/status', state.append, best)
+    sim = Path(get_package_prefix('fishbot_bringup')) / 'lib/fishbot_bringup/simulator'
+    child = subprocess.Popen([sim, '--ros-args', '-p', 'wait_for_bridge:=true'])
+    try:
+        writers = {Permit: '/sim/fishbot/permit', DriveCommand: '/sim/fishbot/drive'}
+        one = node.create_publisher(first, writers[first], 1)
+        until(lambda: node.count_publishers('/sim/fishbot/status') and
+              one.get_subscription_count(), 5.)
+        quiet = time.monotonic() + .35
+        until(lambda: time.monotonic() >= quiet or state, 1.)
+        assert not state and child.poll() is None, len(state)
+        two = node.create_publisher(second, writers[second], 1)
+        until(lambda: len(state) >= 5, 5.)
+        node.destroy_publisher(one)
+        node.destroy_publisher(two)
+        cycle = state[-1].cycle
+        until(lambda: state[-1].cycle > cycle + 30, 2.)
+        assert all(f.disabled and not f.arm_epoch and not f.faults for f in state)
+    finally:
+        child.send_signal(signal.SIGINT)
+        try:
+            child.wait(timeout=8)
+        except subprocess.TimeoutExpired:
+            child.kill()
+            child.wait()
+            raise
+        node.destroy_node()
+        assert child.returncode == 0
+
+
 rclpy.init()
 zero = Twist()
 node = rclpy.create_node('fishbot_modes_qa')
@@ -133,4 +170,7 @@ with graph('mode:=simulation'):
     assert revoke.result().success
     print('PASS DDS signed pivot, zero left encoders, RUN beyond stall budget and revoke')
 node.destroy_node()
+check_startup(Permit, DriveCommand)
+check_startup(DriveCommand, Permit)
+print('PASS navigation starts with both writers, keeps stepping after disconnect')
 rclpy.shutdown()

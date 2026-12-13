@@ -15,12 +15,13 @@ original = Path(sys.argv[1])
 records = {mode: json_file(BUILD / mode / RECORD) for mode in MODES}
 current = source()
 validate(original, current, records)
-for case in ("missing", "edited", "mode", "commit", "repeated", "failed-log", "skipped", "exit", "id",
-             "sil-substitute", "ros-substitute", "sil-empty", "ros-empty", "child-error", "slam-exit",
-             "sim-exit", "sim-pid", "echo", "backup", "host-args", "ros-args", "agent-args", "sil-root",
-             "style-args", "driver", "peer-count", "client-hold", "client-stop", "client-sync",
-             "client-sync2", "client-disconnect", "guest-armed", "guest-overrun", "guest-last", "reindexed", "no-reference",
-             "pose", "settling", "slip", "navigation"):
+cases = ("missing", "edited", "mode", "commit", "repeated", "failed-log", "skipped", "exit", "id",
+         "sil-substitute", "ros-substitute", "sil-empty", "ros-empty", "child-error", "slam-exit",
+         "sim-exit", "sim-pid", "echo", "backup", "host-args", "ros-args", "agent-args", "sil-root",
+         "style-args", "driver", "peer-count", "client-hold", "client-stop", "client-sync",
+         "client-sync2", "client-disconnect", "guest-armed", "guest-overrun", "guest-last", "reindexed", "no-reference",
+         "pose", "settling", "slip", "navigation", "startup")
+for case in cases:
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp) / "receipt"
         shutil.copytree(original, folder)
@@ -46,10 +47,13 @@ for case in ("missing", "edited", "mode", "commit", "repeated", "failed-log", "s
             log.write_text(log.read_text().replace(data["evidence"][path.name], digest(path)))
             data["steps"]["sil"]["outputs"][path.name] = data["evidence"][path.name] = digest(path)
             data["steps"]["sil"]["sha256"] = data["evidence"][log.name] = digest(log)
-        elif case == "navigation":
+        elif case in {"navigation", "startup"}:
             path = folder / "ros.log"
-            path.write_text(re.sub(r"goal 0\.55 m, odom [\d.-]+ m,", "goal 0.55 m, odom 0.038 m,",
-                                   path.read_text()))
+            if case == "navigation":
+                path.write_text(re.sub(r"goal 0\.55 m, odom [\d.-]+ m,", "goal 0.55 m, odom 0.038 m,",
+                                       path.read_text()))
+            else:
+                path.write_text(path.read_text().replace("PASS navigation starts", "missing startup"))
             data["steps"]["ros"]["sha256"] = data["evidence"][path.name] = digest(path)
         elif case.startswith(("peer-", "client-", "guest-")):
             key = "local-a-qemu" if case.startswith("guest-") else "agent"
@@ -141,4 +145,4 @@ for case in ("missing", "edited", "mode", "commit", "repeated", "failed-log", "s
             print("PASS rejected", case, error)
         else:
             raise AssertionError(case)
-print("PASS original receipt, 39 contradictory imports rejected")
+print(f"PASS original receipt, {len(cases)} contradictory imports rejected")

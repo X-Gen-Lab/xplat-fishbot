@@ -183,7 +183,8 @@ def validate(evidence, current, records):
                                   r"(\d+) drive frames, revoked, no hardware-topic traffic$", text)
                 shared = re.findall(r"(?m)^PASS monotonic simulation clock, co-sampled scan/TF/odom/joints (\d+)$",
                                     text)
-                require("PASS DDS signed pivot" in text and len(goal) == len(shared) == 1 and
+                require("PASS navigation starts with both writers, keeps stepping after disconnect" in text and
+                        "PASS DDS signed pivot" in text and len(goal) == len(shared) == 1 and
                         .420 <= float(goal[0][0]) <= .680 and int(goal[0][1]) > 0 and int(shared[0]) >= 2,
                         "missing or inconsistent DDS or navigation result")
             if key == "sil":

@@ -50,6 +50,7 @@ class Simulator : public rclcpp::Node {
     fishbot::VirtualTime time_;
     uint64_t permit_until_{}, drive_until_{}, active_until_{};
     double radius_;
+    bool wait_for_bridge_;
 
     /** \brief           Share CLOCK_MONOTONIC with the local bridge. */
     static uint64_t stamp_us() {
@@ -120,6 +121,14 @@ class Simulator : public rclcpp::Node {
 
     /** \brief           Advance one model step and send 50 Hz DDS data. */
     void step() {
+        /* Only the first step depends on graph assembly. Once started,
+         * a lost writer must never suspend the plant or its watchdogs. */
+        if (wait_for_bridge_) {
+            if (!permits_->get_publisher_count() ||
+                !drives_->get_publisher_count())
+                return;
+            wait_for_bridge_ = false;
+        }
         const uint64_t now = stamp_us();
         if ((active_until_ && now >= active_until_) ||
             (input_.has_enable && now >= permit_until_) ||
@@ -222,6 +231,7 @@ class Simulator : public rclcpp::Node {
             "/sim/fishbot/permit", 2, [this](const Permit& m) { permit(m); });
         drives_ = create_subscription<Drive>(
             "/sim/fishbot/drive", latest, [this](const Drive& m) { drive(m); });
+        wait_for_bridge_ = declare_parameter("wait_for_bridge", false);
         timer_ = create_wall_timer(std::chrono::microseconds(FB_PERIOD_US),
                                    [this] { step(); });
     }

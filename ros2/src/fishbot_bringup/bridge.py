@@ -86,8 +86,6 @@ class Bridge(Node):
         self.revoke_at = self.revoke_session = self.revoke_token = 0
         self.epoch = self.request = self.pending = self.seq = self.sent = 0
         self.nav_ready = self.declare_parameter('navigation_calibrated', False).value
-        self.permits = self.create_publisher(Permit, '/fishbot/permit', 1)
-        self.drives = self.create_publisher(DriveCommand, '/fishbot/drive', LATEST)
         self.odom = self.create_publisher(Odometry, '/odom', 5)
         self.imu = self.create_publisher(Imu, '/imu/data_raw', LATEST)
         self.sonar = self.create_publisher(Range, '/range', LATEST)
@@ -102,6 +100,9 @@ class Bridge(Node):
         self.create_subscription(LaserScan, '/scan', self.scan, LATEST)
         self.create_subscription(TFMessage, '/tf', self.transforms, 10)
         self.create_service(SetBool, '/fishbot/enable', self.enable)
+        # Advertise command writers after the feedback path is wired.
+        self.permits = self.create_publisher(Permit, '/fishbot/permit', 1)
+        self.drives = self.create_publisher(DriveCommand, '/fishbot/drive', LATEST)
         # A missing /clock must never suspend revocation.
         self.create_timer(.05, self.tick, clock=Clock(clock_type=ClockType.STEADY_TIME))
 

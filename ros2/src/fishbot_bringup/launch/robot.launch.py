@@ -75,7 +75,8 @@ def setup(ctx):
             actions.insert(0, SetEnvironmentVariable('FASTRTPS_DEFAULT_PROFILES_FILE',
                                                      str(base / 'config/virtual_dds.xml')))
         actions.append(Node(package='fishbot_bringup', executable='simulator', output='screen',
-                            parameters=[{'mecanum': value('mecanum') == 'true'}]))
+                            parameters=[{'mecanum': value('mecanum') == 'true',
+                                         'wait_for_bridge': nav}]))
         if stack != 'standalone':
             actions.append(Node(package='fishbot_bringup', executable='virtual_slam',
                                 name='slam_toolbox', output='screen',
