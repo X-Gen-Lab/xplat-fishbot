@@ -162,15 +162,17 @@ typedef struct {
     bool final;
 } httpd_ws_frame_t;
 #define HTTPD_SSL_CONFIG_DEFAULT()                                             \
-    { 0 }
+    {                                                                          \
+        .httpd = {.lru_purge_enable = true }                                   \
+    }
 int httpd_sess_trigger_close(int server, int fd);
 #define httpd_req_to_sockfd(req)    ((req)->fd)
 #define httpd_ws_get_fd_info(h, fd) HTTPD_WS_CLIENT_WEBSOCKET
 #define httpd_resp_set_type(r, t)   ESP_OK
-#define httpd_resp_set_hdr(r, h, t) ESP_OK
-#define httpd_resp_send(r, b, n)    (assert((n) > 0), ESP_OK)
-#define httpd_ssl_stop(h)           assert(h)
-#define setsockopt(fd, l, o, v, n)  (assert((v)->tv_usec && (n)), ESP_OK)
+int httpd_resp_set_hdr(httpd_req_t* req, const char* header, const char* value);
+#define httpd_resp_send(r, b, n)   (assert((n) > 0), ESP_OK)
+#define httpd_ssl_stop(h)          assert(h)
+#define setsockopt(fd, l, o, v, n) (assert((v)->tv_usec && (n)), ESP_OK)
 #define getpeername(fd, a, n)                                                  \
     (assert((fd) == 42), fb_test_peer((struct sockaddr_in*)(a), (n)))
 #define shutdown(fd, mode)                  fb_test_shutdown(fd)

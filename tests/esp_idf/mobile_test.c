@@ -16,7 +16,8 @@
 unsigned s_mode;
 static const char* s_case;
 static char s_key[24], s_input[600], s_output[FB_OUTPUT];
-static bool s_page_closed;
+static bool s_page_closed, s_close_header;
+static unsigned s_headers;
 static bool s_reset, s_busy, s_external, s_cross, s_closed;
 static unsigned s_commits, s_stops, s_delay, s_sends, s_queued, s_starts;
 static int s_net;
@@ -252,6 +253,14 @@ int fb_test_shutdown(int fd) {
     return 0;
 }
 
+int httpd_resp_set_hdr(httpd_req_t* req, const char* header,
+                       const char* value) {
+    assert(req && ++s_headers <= 8);
+    if (!strcmp(header, "Connection"))
+        s_close_header = !strcmp(value, "close");
+    return ESP_OK;
+}
+
 int httpd_sess_trigger_close(int server, int fd) {
     assert(server == 1 && fd == 42);
     s_page_closed = true;
@@ -400,7 +409,7 @@ int main(int argc, char** argv) {
         return 0;
     }
     httpd_req_t req = {.handle = 1, .fd = 42};
-    assert(s_home->handler(&req) == ESP_OK && s_page_closed);
+    assert(s_home->handler(&req) == ESP_OK && s_page_closed && s_close_header);
     s_external = true;
     assert(s_home->handler(&req) == ESP_FAIL);
     s_external = false;
