@@ -1,6 +1,8 @@
 """Produce internal software candidates only. No signing, publishing or flashing."""
 import argparse
 from datetime import datetime, timezone
+from hashlib import sha256
+import re
 import json
 from pathlib import Path
 import shutil
@@ -49,6 +51,87 @@ def checked_record(mode, current):
     return record
 
 
+def validate(evidence, current, records):
+    """Check internal consistency of a local run. This is not a signature."""
+    receipt = json_file(evidence / "checks.json")
+    hashes, steps = receipt["evidence"], receipt["steps"]
+    require(receipt["commit"] == current["commit"] and
+            receipt["images"] == {k: r["image"]["hashes"] for k, r in records.items()},
+            "qualification evidence mismatches the candidate")
+    cases = json_file(ROOT / "simulation/scenarios.json")
+    pairs = len(cases["cases"]) * (len(cases["cases"]) - 1)
+    logs = {"style": ("scripts/style.py", "PASS style 14.0.6/0.29.2"),
+            "host": ("scripts/build.sh", "PASS FishBot software checks"),
+            "sil": ("scripts/build.sh", f"PASS SIL rejected ordered mismatches {pairs}"),
+            "ros": ("scripts/ros_check.sh", "PASS Humble bridge, diagnostics, simulation and navigation"),
+            "agent": ("scripts/agent_check.sh", "PASS micro-ROS Agent and client")}
+    required = {"ros-packages.tsv", "sil-report.json"}
+    for mode in MODES:
+        for slot in "ab":
+            key = f"{mode}-{slot}"
+            required.add(key + ".json")
+            logs[key + "-qemu"] = ("scripts/qemu.sh", "PASS ESP32-S3 QEMU boot, offline disabled")
+    required.update(k + ".log" for k in logs)
+    require(set(hashes) == required and set(steps) == set(logs) |
+            {f"{m}-{s}" for m in MODES for s in "ab"}, "incomplete qualification evidence")
+    for name in required:
+        path = evidence / name
+        require(path.is_file() and not path.is_symlink() and digest(path) == hashes[name],
+                f"evidence drift: {name}")
+    identities = set()
+    for key, step in steps.items():
+        slot = key.split("-")[1] if "-" in key else "a"
+        require(re.fullmatch("[0-9a-f]{32}", step["id"]) and step["id"] not in identities
+                and step["checkout"] == slot and type(step["exit"]) is int and step["exit"] == 0
+                and re.fullmatch("[0-9a-f]{64}", step["sha256"]), f"invalid execution: {key}")
+        identities.add(step["id"])
+        cmd = step["command"]
+        if key in logs:
+            script, marker = logs[key]
+            text = (evidence / (key + ".log")).read_text(errors="replace")
+            require(step["sha256"] == hashes[key + ".log"] and marker in text and
+                    any(script in arg for arg in cmd), f"unconfirmed result: {key}")
+            if key in ("host", "agent", "ros"):
+                require(text.rstrip().endswith(marker), f"incomplete result: {key}")
+            if key == "agent":
+                require("PASS Humble DDS via XRCE Agent, two synchronized sessions" in text,
+                        "missing agent observation")
+            if key == "ros":
+                require("PASS DDS signed pivot" in text and "PASS Nav2 NavigateToPose" in text,
+                        "missing DDS or navigation result")
+            if key == "sil":
+                require("PASS shaft speed 0.012" in text, "missing low-speed regression")
+            if key in ("host", "sil"):
+                require(cmd[:3] == ["bash", script, key], f"wrong gate: {key}")
+            if key.endswith("-qemu"):
+                mode = key.split("-")[0]
+                flash = records[mode]["image"]["flash"]
+                boot = f"PASS verified virtual flash {mode} {flash['sha256']} {flash['segments'][-1]['sha256']}"
+                require(boot in text and text.rstrip().splitlines()[-1].startswith(marker) and
+                        Path(cmd[-1]).parts[-4:] == (slot, "build", mode,
+                                                    "current" if mode == "local" else "build"),
+                        f"wrong QEMU input: {key}")
+            continue
+        mode = key.split("-")[0]
+        r = json_file(evidence / (key + ".json"))
+        run_record = r.pop("execution")
+        actual = sha256((json.dumps(r, indent=2, sort_keys=True) + "\n").encode()).hexdigest()
+        require(cmd == ["bash", "scripts/build.sh", mode] and run_record == dict(step, record=actual)
+                and r["source"] == current and r["mode"] == mode and not r["incremental"]
+                and r["image"]["mode"] == mode and r["seconds"] > 0 and
+                {k: v for k, v in r.items() if k != "seconds"} ==
+                {k: v for k, v in records[mode].items() if k != "seconds"},
+                f"wrong checkout, build or mode: {key}")
+    report = json_file(evidence / "sil-report.json")
+    require(set(report["results"]) == set(cases["cases"]) and
+            report["host"]["steps"] == cases["steps"] * len(cases["cases"]),
+            "incomplete SIL results")
+    packages = {row.split("\t")[0] for row in (evidence / "ros-packages.tsv").read_text().splitlines()}
+    require({"fishbot_interfaces", "fishbot_bringup", "slam_toolbox", "nav2_bringup"} <= packages,
+            "missing ROS runtime")
+    return hashes
+
+
 def bundle(dest, evidence=None):
     dest = dest.absolute()
     require(not dest.resolve().is_relative_to(ROOT) and not dest.exists() and
@@ -60,7 +143,7 @@ def bundle(dest, evidence=None):
     run(sys.executable, "-B", "scripts/check_reference.py")
     records = {mode: checked_record(mode, current) for mode in MODES}
     require(all(r["version"] == version for r in records.values()), "version drift")
-    for key in ("sdk", "tools", "python", "xplat", "submodules", "products"):
+    for key in ("sdk", "tools", "python", "driver_python", "xplat", "submodules", "products"):
         require(records["local"][key] == records["microros"][key], f"inconsistent {key}")
     require(records["local"]["image"]["plan_sha256"] ==
             records["microros"]["image"]["plan_sha256"], "different XPlat compositions")
@@ -86,25 +169,22 @@ def bundle(dest, evidence=None):
             for name, tag in record["image"]["hashes"].items():
                 shutil.copyfile(out / name, target / name)
                 require(digest(target / name) == tag, f"copy drift: {name}")
+            for obj in record["image"]["flash"]["segments"][:2]:
+                dest_image = target / obj["file"]
+                dest_image.parent.mkdir(exist_ok=True)
+                shutil.copyfile(out / obj["file"], dest_image)
+                require(digest(dest_image) == obj["sha256"], "boot image drift")
             shutil.copyfile(source_dir / RECORD, target / RECORD)
         (root / "sbom.spdx.json").write_text(json.dumps(sbom(commit), indent=2) + "\n")
         if evidence:
-            summary = json_file(evidence / "checks.json")
-            required = {"style.log", "host.log", "sil.log", "agent.log", "ros.log",
-                        "ros-packages.tsv", "sil-report.json"}
-            for mode in MODES:
-                for checkout in ("a", "b"):
-                    required.update((f"{mode}-{checkout}-qemu.log", f"{mode}-{checkout}.json"))
-            require(set(summary["evidence"]) == required, "incomplete qualification evidence")
-            require(summary["commit"] == commit and
-                    summary["images"] == {k: v["image"]["hashes"] for k, v in records.items()},
-                    "qualification evidence mismatches the candidate")
-            for name, tag in summary["evidence"].items():
-                require(Path(name).name == name and name.endswith((".log", ".json", ".tsv")) and
-                        digest(evidence / name) == tag, f"log drift: {name}")
-                (root / "evidence").mkdir(exist_ok=True)
-                shutil.copyfile(evidence / name, root / "evidence" / name)
+            hashes = validate(evidence, current, records)
+            (root / "evidence").mkdir()
+            for name, tag in hashes.items():
+                copied = root / "evidence" / name
+                shutil.copyfile(evidence / name, copied)
+                require(digest(copied) == tag, f"copy drift: {name}")
             shutil.copyfile(evidence / "checks.json", root / "checks.json")
+            require(json_file(root / "checks.json")["evidence"] == hashes, "receipt changed")
         (root / "RELEASE.md").write_text(
             f"# FishBot {version} 内部软件验证候选\n\n"
             f"源码提交 `{commit}`。固件未签收，`commissioned=false`，禁止驱动。\n\n"

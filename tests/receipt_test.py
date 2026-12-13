@@ -1,0 +1,55 @@
+"""Use real completed observations. Re-index contradictory files and require rejection."""
+import json
+from pathlib import Path
+import shutil
+import sys
+import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+from firmware import BUILD, RECORD, digest, source
+from layout import json_file
+from package import MODES, validate
+
+original = Path(sys.argv[1])
+records = {mode: json_file(BUILD / mode / RECORD) for mode in MODES}
+current = source()
+validate(original, current, records)
+for case in ("missing", "edited", "mode", "commit", "repeated", "failed-log", "skipped", "exit", "id"):
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp) / "receipt"
+        shutil.copytree(original, folder)
+        index = folder / "checks.json"
+        data = json_file(index)
+        path = folder / "local-b.json"
+        if case == "missing":
+            del data["evidence"]["agent.log"]
+        elif case == "edited":
+            (folder / "agent.log").write_text("changed")
+        elif case == "skipped":
+            del data["steps"]["ros"]
+        elif case == "exit":
+            data["steps"]["sil"]["exit"] = 1
+        elif case == "id":
+            data["steps"]["ros"]["id"] = data["steps"]["host"]["id"]
+        else:
+            if case == "failed-log":
+                path = folder / "ros.log"
+                path.write_text("FAILED: ROS\n")
+                data["steps"]["ros"]["sha256"] = digest(path)
+            elif case == "mode":
+                shutil.copyfile(folder / "microros-b.json", path)
+            elif case == "commit":
+                record = json_file(path)
+                record["source"]["commit"] = "0" * 40
+                path.write_text(json.dumps(record))
+            else:
+                shutil.copyfile(folder / "local-a.json", path)
+            data["evidence"][path.name] = digest(path)
+        index.write_text(json.dumps(data))
+        try:
+            validate(folder, current, records)
+        except ValueError as error:
+            print("PASS rejected", case, error)
+        else:
+            raise AssertionError(case)
+print("PASS original receipt, nine contradictory imports rejected")

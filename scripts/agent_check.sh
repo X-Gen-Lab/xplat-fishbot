@@ -64,3 +64,4 @@ client=$!
 )
 wait "$client"
 cat client.log
+echo "PASS micro-ROS Agent and client"
