@@ -3,9 +3,8 @@
 from math import cos, sin, isfinite
 from time import monotonic_ns, time_ns
 
-import rclpy
 from rclpy.node import Node
-from rclpy.executors import ExternalShutdownException
+from lifecycle import serve
 from rclpy.qos import QoSProfile, ReliabilityPolicy
 from rclpy.time import Time
 from geometry_msgs.msg import Twist, TransformStamped
@@ -312,17 +311,7 @@ class Bridge(Node):
 
 
 def main():
-    rclpy.init()
-    node = Bridge()
-    try:
-        rclpy.spin(node)
-    except (KeyboardInterrupt, ExternalShutdownException):
-        pass
-    finally:
-        if rclpy.ok():
-            node.stop()
-            rclpy.shutdown()
-        node.destroy_node()
+    serve(Bridge, Bridge.stop)
 
 
 if __name__ == '__main__':

@@ -2,10 +2,9 @@
 """Read-only monitor. A latched fault remains visible if the stream stops."""
 from time import monotonic_ns, time_ns
 
-import rclpy
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from fishbot_interfaces.msg import Feedback
-from rclpy.executors import ExternalShutdownException
+from lifecycle import serve
 from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 
@@ -57,13 +56,4 @@ class Diagnostics(Node):
 
 
 if __name__ == '__main__':
-    rclpy.init()
-    monitor = Diagnostics()
-    try:
-        rclpy.spin(monitor)
-    except (KeyboardInterrupt, ExternalShutdownException):
-        pass
-    finally:
-        monitor.destroy_node()
-        if rclpy.ok():
-            rclpy.shutdown()
+    serve(Diagnostics)

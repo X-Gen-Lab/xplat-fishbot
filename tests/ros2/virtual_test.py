@@ -7,7 +7,7 @@ import time
 
 import rclpy
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus
-from fishbot_interfaces.msg import Feedback
+from fishbot_interfaces.msg import Feedback, Permit
 from geometry_msgs.msg import Twist
 from rclpy.qos import qos_profile_sensor_data as best
 from sensor_msgs.msg import JointState, Range
@@ -44,9 +44,56 @@ def until(predicate, seconds, publish=None):
         rclpy.spin_once(node, timeout_sec=.005)
 
 
+def open_session(previous):
+    """Use fresh volatile readers, writers and clients for every graph."""
+    global node, state, wheels, ranges, permits, enable, velocity
+    node = rclpy.create_node('fishbot_motion_qa')
+    state, wheels, ranges, permits = [], [], [], []
+
+    def feedback(frame):
+        assert frame.session_id and frame.session_id != previous
+        assert not state or frame.session_id == state[0].session_id
+        state.append(frame)
+
+    node.create_subscription(Feedback, '/sim/fishbot/status', feedback, best)
+    node.create_subscription(Permit, '/sim/fishbot/permit', permits.append, 1)
+    node.create_subscription(JointState, '/joint_states', wheels.append, best)
+    node.create_subscription(Range, '/range', ranges.append, best)
+    enable = node.create_client(SetBool, '/sim/fishbot/enable')
+    velocity = node.create_publisher(Twist, '/cmd_vel', 1)
+
+
+def arm():
+    # Require a working round trip through this bridge, not just DDS discovery.
+    until(lambda: state and wheels and ranges and state[-1].disabled and state[-1].commissioned
+          and state[-1].state == 1 and state[-1].idle_token and 40 < state[-1].cycle % 200 < 150
+          and enable.service_is_ready() and velocity.get_subscription_count()
+          and node.count_publishers('/sim/fishbot/permit')
+          and node.count_subscribers('/sim/fishbot/permit') >= 2, 10., zero)
+    token = state[-1].idle_token
+    stamp = state[-1].sample_us
+    until(lambda: ranges[-1].header.stamp.sec * 1000000 + ranges[-1].header.stamp.nanosec // 1000 > stamp
+          and 0 <= time.time_ns() // 1000 - state[-1].sample_us < 150000, 1., zero)
+    assert state[-1].disabled and state[-1].idle_token == token and not state[-1].faults
+    request = enable.call_async(SetBool.Request(data=True))
+    until(request.done, 2.)
+    assert request.result().success and 'standard' in request.result().message, request.result()
+    until(lambda: permits and state[-1].state == 2, 1.)
+    f, ack = state[-1], permits[-1]
+    assert ack.enable and ack.idle_token == token and f.session_id == ack.session_id
+    assert f.arm_epoch and f.request_id == ack.request_id
+    # Require a complete post-acknowledgement sample interval before the
+    # first command. A queued pre-epoch Twist cannot establish this proof.
+    until(lambda: state[-1].cycle != f.cycle, 1.)
+    assert state[-1].state == 2 and state[-1].arm_epoch == f.arm_epoch
+    print('PASS fresh session', f.session_id, 'request', ack.request_id, 'epoch', f.arm_epoch)
+
+
 rclpy.init()
+zero = Twist()
 node = rclpy.create_node('fishbot_modes_qa')
-reports, state, wheels, ranges = [], [], [], []
+reports = []
+state = []
 node.create_subscription(DiagnosticArray, '/diagnostics', reports.append, best)
 with graph('mode:=diagnostics'):
     until(lambda: len(reports) >= 3, 8.)
@@ -55,22 +102,11 @@ with graph('mode:=diagnostics'):
     assert '/fishbot/enable' not in dict(node.get_service_names_and_types())
     print('PASS read-only diagnostics launches without any command publisher or enable service')
 
-node.create_subscription(Feedback, '/sim/fishbot/status', state.append, best)
-node.create_subscription(JointState, '/joint_states', wheels.append, best)
-node.create_subscription(Range, '/range', ranges.append, best)
-enable = node.create_client(SetBool, '/sim/fishbot/enable')
-velocity = node.create_publisher(Twist, '/cmd_vel', 1)
+node.destroy_node()
+open_session(0)
 with graph('mode:=simulation', 'mecanum:=true'):
-    zero = Twist()
-    until(lambda: state and ranges and wheels and 40 < state[-1].cycle % 200 < 160
-          and enable.service_is_ready() and velocity.get_subscription_count(), 10., zero)
-    assert state[-1].disabled and state[-1].imu_fused and 1.8 < ranges[-1].range < 1.9
-    ready = time.monotonic() + .08
-    until(lambda: time.monotonic() >= ready, 1., zero)
-    request = enable.call_async(SetBool.Request(data=True))
-    until(request.done, 2., zero)
-    assert request.result().success and 'standard' in request.result().message
-    until(lambda: state[-1].state in (2, 3), 1., zero)
+    arm()
+    assert state[-1].imu_fused and 1.8 < ranges[-1].range < 1.9
     left = Twist()
     left.linear.y = .08
     until(lambda: state[-1].pose[1] > .055, 3., left)
@@ -80,16 +116,11 @@ with graph('mode:=simulation', 'mecanum:=true'):
     assert all(f.faults == 0 for f in state)
     print('PASS standard cmd_vel, X-roller strafe, fused gyro, virtual range, wheels and source expiry')
 until(lambda: not velocity.get_subscription_count(), 5.)
-state.clear()
+previous = state[-1].session_id
+node.destroy_node()
+open_session(previous)
 with graph('mode:=simulation'):
-    until(lambda: state and state[-1].state == 1 and 40 < state[-1].cycle % 200 < 150
-          and enable.service_is_ready() and velocity.get_subscription_count(), 10., zero)
-    ready = time.monotonic() + .09
-    until(lambda: time.monotonic() >= ready, 1., zero)
-    request = enable.call_async(SetBool.Request(data=True))
-    until(request.done, 2., zero)
-    assert request.result().success
-    until(lambda: state[-1].state in (2, 3), 1., zero)
+    arm()
     for v in (.045, -.045):
         cmd = Twist()
         cmd.linear.x, cmd.angular.z = v, (.25 if v > 0 else -.25)

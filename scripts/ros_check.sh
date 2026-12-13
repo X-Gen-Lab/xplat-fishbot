@@ -37,7 +37,12 @@ PY
 ros2 interface show fishbot_interfaces/msg/Feedback
 ros2 launch fishbot_bringup robot.launch.py --show-args
 python3 "$root/tests/ros2/bridge_test.py"
-python3 "$root/tests/ros2/virtual_test.py"
-python3 "$root/tests/ros2/ros_test.py"
-python3 "$root/tests/ros2/navigation_test.py"
+for suite in virtual ros navigation; do
+    python3 "$root/tests/ros2/${suite}_test.py" 2>&1 | tee "$suite.log"
+    if grep -E 'process has died|Traceback \(most recent call last\)' "$suite.log"; then
+        echo "Failed ROS child in $suite" >&2
+        exit 1
+    fi
+done
+echo "PASS ros-packages.tsv $(sha256sum ros-packages.tsv | cut -d' ' -f1)"
 echo "PASS Humble bridge, diagnostics, simulation and navigation"

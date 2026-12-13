@@ -56,6 +56,7 @@ string(JSON radius GET "${config}" simulation radius_m)
 target_compile_definitions(simulator PRIVATE FB_SIM_RADIUS_M=${radius})
 ament_target_dependencies(simulator rclcpp sensor_msgs fishbot_interfaces)
 install(TARGETS simulator DESTINATION lib/${PROJECT_NAME})
+install(FILES lifecycle.py DESTINATION lib/${PROJECT_NAME})
 install(PROGRAMS bridge.py DESTINATION lib/${PROJECT_NAME} RENAME bridge)
 install(
     PROGRAMS diagnostics.py
