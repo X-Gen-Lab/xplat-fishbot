@@ -15,7 +15,7 @@
 #include <unistd.h>
 
 static unsigned s_generation, s_permit, s_drive, s_stops, s_disconnects;
-static uint64_t s_session, s_limit, s_connected;
+static uint64_t s_session, s_limit, s_connected, s_disconnected;
 
 /** \brief           POSIX boot clock replacement, in microseconds. */
 int64_t esp_timer_get_time(void) {
@@ -59,6 +59,7 @@ void fb_network_status(uint32_t generation, const fb_link_t* link) {
 
 void fb_link_session(uint64_t session) {
     assert(!session && s_session);
+    s_disconnected = esp_timer_get_time();
     s_session = 0;
     ++s_disconnects;
 }
@@ -91,16 +92,22 @@ bool fb_snapshot(fb_control_snapshot_t* c, fb_readings_t* r) {
 /** \brief           Exercise disconnect, reverse cleanup and new admission. */
 int main(void) {
     for (s_generation = 1; s_generation <= 2; ++s_generation) {
-        s_connected = s_permit = s_drive = s_stops = 0;
+        s_connected = s_disconnected = 0;
+        s_permit = s_drive = s_stops = 0;
         if (s_generation > 1)
             sleep(1);
         s_limit = esp_timer_get_time() + 12000000;
         assert(fb_session_run("127.0.0.1", s_generation));
         printf("session %u enable=%u zero=%u stop=%u disconnects=%u\n",
                s_generation, s_permit, s_drive, s_stops, s_disconnects);
+        printf("admission_us=%llu disconnect_us=%llu\n",
+               (unsigned long long)s_connected,
+               (unsigned long long)s_disconnected);
         fflush(stdout);
         assert(!s_session && s_disconnects == s_generation);
         assert(s_permit && s_drive && s_stops && s_connected &&
+               s_disconnected >= s_connected &&
+               s_disconnected - s_connected >= 4300000 &&
                (uint64_t)esp_timer_get_time() - s_connected >= 4300000);
     }
     return 0;

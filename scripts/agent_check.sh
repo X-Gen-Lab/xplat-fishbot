@@ -55,13 +55,10 @@ pid=$!
 trap 'kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true' EXIT
 sleep 1
 kill -0 "$pid"
-timeout 28 ./client > client.log 2>&1 &
-client=$!
 (
     source /opt/ros/humble/setup.bash
     source install/local_setup.bash
-    python3 "$root/tests/microros/agent_peer.py"
+    python3 "$root/tests/microros/agent_peer.py" ./client
 )
-wait "$client"
 cat client.log
 echo "PASS micro-ROS Agent and client"
