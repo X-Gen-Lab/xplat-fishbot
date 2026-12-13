@@ -353,8 +353,10 @@ function render() {
         rows('product',{'名称':d?.name,'固件':d?.firmware,'网络模式':d?.network,
             '配置版本':d?.config_version, '平移上限 m/s':d?.linear,'偏航上限 rad/s':d?.yaw});
         const quality = !f || bot.rtt == null ? '无有效样本'
-            : bot.rtt < 50 ? '良好' : bot.rtt < 100 ? '延迟偏高' : '接近命令期限';
-        rows('diagnostics',{'往返耗时 ms':f && bot.rtt,'链路':quality,'请求拒绝':bot.rejected,
+            : bot.rtt < 50 ? '良好' : bot.rtt < 100 ? '延迟偏高' : '延迟高，申请许可可能超时';
+        rows('diagnostics',{'往返耗时 ms':f && bot.rtt,'链路':quality,
+            ...(bot.localPair && d?.drive_ttl_ms ? {'运动指令有效期 ms':d.drive_ttl_ms} : {}),
+            '请求拒绝':bot.rejected,
             '可用堆 B':f?.heap || null,'最大连续块 B':f?.largest || null,'任务栈水位 B':f?.stack || null});
         const allow = d?.configurable && bot.secure && authorized;
         el('wifi').hidden = !allow;

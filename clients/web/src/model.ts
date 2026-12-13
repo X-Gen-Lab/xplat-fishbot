@@ -18,6 +18,7 @@ export interface Info {
     linear: number;
     yaw: number;
     idle_s?: number;
+    drive_ttl_ms?: number;
     max_duty_pct?: number;
     pid_default?: Vector;
 }

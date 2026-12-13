@@ -166,7 +166,7 @@ static bool accept_code(const char* code) {
 }
 
 /** \brief           Follow the AP path through the real mailbox. */
-static void manual_ap(bool expire) {
+static void manual_ap(bool expire, bool timeout) {
     static const fb_mobile_options_t s_ap = {.mode = "mobile",
                                              .name = "test",
                                              .network = "SoftAP",
@@ -197,6 +197,7 @@ static void manual_ap(bool expire) {
     assert(strstr(s_reply, "\"pid_default\":[") &&
            strstr(s_reply, "\"motion\":true") &&
            strstr(s_reply, "\"commissioned\":false"));
+    assert(field("\"drive_ttl_ms\":") == 500);
     assert(strstr(s_reply, "\"idle_s\":120") &&
            strstr(s_reply, "\"linear\":0.311,") &&
            strstr(s_reply, "\"yaw\":1.582697"));
@@ -226,6 +227,7 @@ static void manual_ap(bool expire) {
     send(15, peer, "ARM", extra, "ACK");
     fb_mailbox_take(&m);
     assert(m.mobile && m.has_enable && !m.has_drive && m.arm_duty_pct == 100);
+    assert(m.enable.deadline == s_time + 150000);
     s_frame.request_id = m.enable.seq;
     assert(m.arm_pid.kp100 == 280 && m.arm_pid.ki100 == 700 &&
            m.arm_pid.kd1000 == 9);
@@ -245,11 +247,28 @@ static void manual_ap(bool expire) {
              ",\"lease\":%" PRIu64 ",\"ticket\":%" PRIu64
              ",\"arm_epoch\":19,\"seq\":1,\"vx\":0,\"vy\":0.05,\"wz\":0",
              lease, field("\"ticket\":"));
+    uint64_t issued = s_time;
+    if (timeout)
+        s_time += 87000;
     send(16, peer, "DRIVE", extra, "ACK");
     fb_mailbox_take(&m);
     assert(m.has_drive && m.mobile && m.drive.velocity.y == .05);
     s_frame.state = FB_RUN;
     s_frame.last_seq = 1;
+    assert(m.drive.deadline == issued + 500000 &&
+           m.drive.source_age_us == s_time - issued);
+    if (timeout) {
+        s_time = issued + 499999;
+        assert(fb_mobile_poll(0, s_time, s_reply) &&
+               strstr(s_reply, "\"mine\":true"));
+        assert(fb_mobile_poll(0, ++s_time, s_reply) &&
+               strstr(s_reply, "\"mine\":false"));
+        fb_mailbox_take(&m);
+        assert(m.revoke && !m.has_drive);
+        fb_mobile_close(0);
+        puts("PASS AP DRIVE lease at 499999/500000 us, no receipt extension");
+        return;
+    }
     for (unsigned i = 1; i <= (expire ? 359u : 310u); ++i) {
         s_time += 100000;
         assert(fb_mobile_poll(0, s_time, s_reply));
@@ -260,7 +279,7 @@ static void manual_ap(bool expire) {
                  lease, field("\"ticket\":"), i + 1, i == 60 ? "0.311" : "0");
         send(16 + i, peer, "DRIVE", extra, "ACK");
         fb_mailbox_take(&m);
-        assert(m.has_drive && m.mobile && m.drive.deadline == s_time + 150000 &&
+        assert(m.has_drive && m.mobile && m.drive.deadline == s_time + 500000 &&
                m.drive.velocity.x == (i == 60 ? .311 : 0));
         s_frame.last_seq = i + 1;
     }
@@ -432,8 +451,9 @@ static void after_take(void) {
 int main(void) {
     codec();
     service();
-    manual_ap(false);
-    manual_ap(true);
+    manual_ap(false, false);
+    manual_ap(true, false);
+    manual_ap(false, true);
     race();
     after_take();
     puts("PASS live revoke after mailbox take, no actuator commit");

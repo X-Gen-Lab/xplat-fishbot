@@ -11,10 +11,11 @@
 #include <math.h>
 #include <string.h>
 
-bool fb_command_window(fb_request_t* r, uint64_t issued, uint64_t epoch_now,
-                       uint32_t ttl_ms, uint32_t uncertainty_us,
-                       uint64_t received) {
-    uint64_t budget = ttl_ms < 250 ? ttl_ms * 1000u : FB_MAX_TTL_US;
+/** \brief           Deduct all elapsed time before deriving a local deadline.
+ */
+static bool deadline(fb_request_t* r, uint64_t issued, uint64_t epoch_now,
+                     uint64_t budget, uint32_t uncertainty_us,
+                     uint64_t received) {
     r->received = received;
     r->deadline = 0;
     r->source_age_us = 0;
@@ -25,8 +26,22 @@ bool fb_command_window(fb_request_t* r, uint64_t issued, uint64_t epoch_now,
     if (age >= budget || UINT64_MAX - received < budget - age)
         return false;
     r->source_age_us = (uint32_t)age + uncertainty_us;
-    r->deadline = received + budget - age;
+    r->deadline = received + (budget - age);
     return true;
+}
+
+bool fb_command_window(fb_request_t* r, uint64_t issued, uint64_t epoch_now,
+                       uint32_t ttl_ms, uint32_t uncertainty_us,
+                       uint64_t received) {
+    uint64_t budget = (uint64_t)ttl_ms * 1000;
+    if (budget > FB_MAX_TTL_US)
+        budget = FB_MAX_TTL_US;
+    return deadline(r, issued, epoch_now, budget, uncertainty_us, received);
+}
+
+bool fb_manual_drive_window(fb_request_t* r, uint64_t issued,
+                            uint64_t received) {
+    return deadline(r, issued, received, FB_MANUAL_DRIVE_US, 0, received);
 }
 
 /** \brief           Unversioned producers never inherit a wider manual cap. */
@@ -121,10 +136,14 @@ static void idle(fb_controller_t* c, uint64_t now, bool eligible) {
 static bool fresh(const fb_request_t* r, const fb_controller_t* c,
                   uint64_t token, uint64_t now) {
     uint64_t since = c->state == FB_IDLE ? c->idle_since : c->armed_since;
+    /* IDLE admits only ARM. A manual DRIVE must also fit its ticket age. */
+    bool drive = c->cfg.local_manual && c->state != FB_IDLE;
+    uint64_t limit = drive ? FB_MANUAL_DRIVE_US : FB_MAX_TTL_US;
+    uint64_t age = drive ? r->source_age_us : 0;
     return r->received >= since && r->received - since >= r->source_age_us &&
            token && r->session == c->session && r->token == token && r->seq &&
-           r->received <= now && now < r->deadline &&
-           r->deadline - r->received <= FB_MAX_TTL_US;
+           r->received <= now && now < r->deadline && age < limit &&
+           r->deadline - r->received <= limit - age;
 }
 
 /** \brief           Identify one unambiguous channel, or retain unknown. */

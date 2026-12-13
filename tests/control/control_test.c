@@ -179,6 +179,15 @@ static void windows(void) {
     assert(!fb_command_window(&r, 100, 100, 250, 0, UINT64_MAX));
     assert(fb_command_window(&r, 100, 5100, 10, 4000, 23000) &&
            r.deadline == 24000);
+    assert(fb_manual_drive_window(&r, 100, 500099) &&
+           r.source_age_us == 499999 && r.deadline == 500100);
+    assert(!fb_manual_drive_window(&r, 100, 500100) && !r.deadline);
+    assert(!fb_manual_drive_window(&r, 100, 99) && !r.deadline);
+    assert(!fb_manual_drive_window(&r, 0, 1) && !r.deadline);
+    assert(fb_manual_drive_window(&r, UINT64_MAX - 500000, UINT64_MAX - 1) &&
+           r.deadline == UINT64_MAX);
+    assert(!fb_manual_drive_window(&r, UINT64_MAX - 499999, UINT64_MAX - 1) &&
+           !r.deadline);
     puts("PASS T03 source age, uncertainty, overflow and exact TTL boundary");
 }
 
@@ -729,6 +738,38 @@ static void manual_start(fb_rig_t* r, unsigned limit) {
     assert(!r->writes && r->c.state == FB_ARMED);
 }
 
+/** \brief           Five hundred milliseconds belongs only to manual DRIVE. */
+static void manual_deadline(void) {
+    fb_rig_t r;
+    manual_start(&r, 100);
+    send(&r, .1);
+    r.m.drive.deadline = r.f.end + 500000;
+    step(&r);
+    assert(r.c.state == FB_RUN && r.writes == 4);
+    wait_steps(&r, 49);
+    assert(r.c.state == FB_RUN && r.writes == 4);
+    step(&r);
+    assert(r.c.reason == FB_EXPIRED && r.c.disabled && !r.writes);
+    manual_start(&r, 100);
+    send(&r, .1);
+    r.m.drive.deadline = r.f.end + 500001;
+    step(&r);
+    assert(r.c.reason == FB_BAD_COMMAND && !r.writes);
+    manual_start(&r, 100);
+    wait_steps(&r, 2);
+    send(&r, .1);
+    r.m.drive.source_age_us = 10000;
+    r.m.drive.deadline = r.f.end + 490001;
+    step(&r);
+    assert(r.c.reason == FB_BAD_COMMAND && !r.writes);
+    arm(&r);
+    send(&r, .1);
+    r.m.drive.deadline = r.f.end + 250001;
+    step(&r);
+    assert(r.c.reason == FB_BAD_COMMAND && !r.writes);
+    puts("PASS manual DRIVE 490/500ms, overlength, source age and isolation");
+}
+
 /** \brief           Neutral retains authority but never extends a stale drive.
  */
 static void manual_neutral(void) {
@@ -977,6 +1018,7 @@ static void damping(void) {
 /** \brief           Exercise command age, output gates and feedback limits. */
 int main(void) {
     local_manual();
+    manual_deadline();
     manual_neutral();
     manual_stall();
     pid_test();

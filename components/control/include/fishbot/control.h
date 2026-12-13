@@ -12,6 +12,7 @@ extern "C" {
 #endif
 
 enum { FB_MAX_TTL_US = 250000, FB_DUTY_TICKS = 500 };
+enum { FB_MANUAL_DRIVE_US = 500000 };
 enum { FB_MANUAL_STALL_US = 2000000, FB_PROGRESS_WARN_US = 500000 };
 typedef enum {
     FB_BOOT,
@@ -170,6 +171,16 @@ bool fb_estimate_step(fb_controller_t* c, const fb_feedback_t* sample,
 bool fb_command_window(fb_request_t* r, uint64_t issued, uint64_t epoch_now,
                        uint32_t ttl_ms, uint32_t uncertainty_us,
                        uint64_t received);
+
+/**
+ * \brief           Bound local manual DRIVE by the board ticket's lifetime.
+ * \param[in,out]   r: Request storage. Failure clears its deadline.
+ * \param[in]       issued: Board monotonic ticket time in microseconds.
+ * \param[in]       received: Same-clock receipt time in microseconds.
+ * \return          True only for an unexpired ticket and a valid deadline.
+ */
+bool fb_manual_drive_window(fb_request_t* r, uint64_t issued,
+                            uint64_t received);
 
 /**
  * \brief           Initialize private worker state or latch a config fault.

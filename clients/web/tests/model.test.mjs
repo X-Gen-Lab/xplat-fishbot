@@ -25,6 +25,34 @@ test('late pointerup cannot reset the send watchdog, even before the next tick',
     }
 });
 
+test('only an armed manual AP with a 500 ms deadline tolerates a long gap', t => {
+    t.mock.method(performance,'now',()=>4000);
+    for (const gap of [105,150,180,250,450,499.99,500,501]) {
+        for (const active of [true,false]) {
+            const sent = [];
+            const bot = Object.assign(Object.create(Robot.prototype), {
+                pending:new Map(), held:true, sentMotion:true, intent:[.311,0,0],
+                info:{drive_ttl_ms:500}, lastFrame:4000-gap, feedback:{fresh:true},
+                sequence:10,lastDrive:4000-gap,epoch:11,lease:12,ticket:13,ticketAt:4000-gap,
+                resetInputs(){},update(){},send(op,data){sent.push({op,...data});}
+            });
+            Object.defineProperties(bot,{localPair:{value:active},keepControl:{value:active},
+                enabled:{get(){return this.live;}}});
+            assert.equal(bot.live,gap < (active ? 500 : 180));
+            bot.rest();
+            assert.equal(sent.length,1);
+            if (active && gap < 500) {
+                assert.equal(sent[0].op,'DRIVE');
+                assert.equal(sent[0].vx,0);
+                assert.equal(bot.epoch,11);
+            } else {
+                assert.equal(sent[0].op,'RELEASE');
+                assert.equal(bot.epoch,0);
+            }
+        }
+    }
+});
+
 test('local full throw and idle choices match the manual AP', () => {
     for (const t of [30,120,300,600]) assert.equal(idleChoice(t),true);
     for (const t of [5,0,30.5,601,'120',null]) assert.equal(idleChoice(t),false);

@@ -200,12 +200,15 @@ static bool paired(const char* input) {
 }
 
 /** \brief           Convert a bounded ticket into a production request. */
-static bool window(client_t* peer, const fb_command_t* cmd, fb_request_t* r) {
+static bool window(client_t* peer, const fb_command_t* cmd, fb_request_t* r,
+                   bool local_drive) {
     for (unsigned i = 0; i < TICKETS; ++i) {
         ticket_t t = peer->history[i];
         if (cmd->ticket && t.number == cmd->ticket &&
             t.issued >= s_lease.last_issue &&
-            fb_command_window(r, t.issued, s_now, TTL_MS, 0, s_now)) {
+            (local_drive
+                 ? fb_manual_drive_window(r, t.issued, s_now)
+                 : fb_command_window(r, t.issued, s_now, TTL_MS, 0, s_now))) {
             s_lease.last_issue = t.issued;
             return true;
         }
@@ -267,7 +270,7 @@ static const char* apply(client_t* p, const fb_command_t* cmd,
     if (cmd->op == FB_RELEASE || cmd->op == FB_CANCEL)
         return withdraw() ? NULL : "STOP_FAILED";
     fb_request_t r = {.session = l->session, .velocity = cmd->velocity};
-    if (!window(p, cmd, &r))
+    if (!window(p, cmd, &r, cmd->op == FB_DRIVE && manual(s)))
         return "EXPIRED";
     if (cmd->op == FB_GOAL) {
         if (!s_options->navigation || !s_options->navigate ||
@@ -355,12 +358,12 @@ static const char* handle(client_t* p, const fb_command_t* cmd,
         case FB_SYNC:
             if (s_lease.idle_span && !s_lease.request && s_lease.client == p) {
                 fb_request_t heartbeat = {0};
-                if (window(p, cmd, &heartbeat))
+                if (window(p, cmd, &heartbeat, false))
                     s_lease.expires = s_lease.last_issue + 5000000;
             }
             if (s_lease.navigation && s_lease.client == p) {
                 fb_request_t heartbeat = {0};
-                if (window(p, cmd, &heartbeat))
+                if (window(p, cmd, &heartbeat, false))
                     s_lease.expires = s_lease.last_issue + 300000;
             }
             return fresh ? NULL : "STALE";
@@ -446,7 +449,8 @@ static void info(writer_t* w, client_t* peer, const fb_control_snapshot_t* s) {
         manual(s) ? FB_MANUAL_MPS : s_board_profile.limits.linear_mps,
         manual(s) ? FB_MANUAL_YAW : s_board_profile.limits.yaw_radps);
     if (manual(s)) {
-        add(w, ",\"idle_s\":120");
+        add(w, ",\"idle_s\":120,\"drive_ttl_ms\":%u",
+            (unsigned)(FB_MANUAL_DRIVE_US / 1000));
         const fb_pid_t p = FB_MANUAL_PID;
         add(w, ",\"pid_default\":[%u,%u,%u]", p.kp100, p.ki100, p.kd1000);
     }

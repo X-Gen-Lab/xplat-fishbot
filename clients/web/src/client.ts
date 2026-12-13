@@ -18,7 +18,7 @@ type Reply = {
     ticket?: number; lease?: number;
 };
 const now = () => performance.now();
-const SEND_GAP_MS = 105;
+const MANUAL_DRIVE_MS = 500;
 
 export class Robot {
     info: Info | null = null;
@@ -75,7 +75,16 @@ export class Robot {
         requestAnimationFrame(frame);
     }
 
-    get live() { return this.feedback?.fresh === true && now() - this.lastFrame < 180; }
+    // The longer window applies only after a local manual ARM is confirmed.
+    private get driveWindow() {
+        return this.epoch && this.info?.drive_ttl_ms === MANUAL_DRIVE_MS && this.localPair
+            ? MANUAL_DRIVE_MS : 0;
+    }
+    private get sendGap() { return this.driveWindow || 105; }
+    private get telemetryGap() { return this.driveWindow || 180; }
+    get live() {
+        return this.feedback?.fresh === true && now() - this.lastFrame < this.telemetryGap;
+    }
     get frame() { return this.live ? this.feedback : null; }
     get authorized() { return this.info?.authenticated === true; }
     get localPair() {
@@ -248,6 +257,8 @@ export class Robot {
         }
         if (m.type === 'DEVICE_INFO' && ['HELLO', 'DEVICE_INFO'].includes(request.op)) {
             if (!Number.isFinite(m.linear) || !Number.isFinite(m.yaw)
+                || (m.drive_ttl_ms !== undefined &&
+                    (m.drive_ttl_ms !== MANUAL_DRIVE_MS || !localManual(m)))
                 || (m.idle_s !== undefined && (!idleChoice(m.idle_s) || !localManual(m)))
                 || (m.pid_default !== undefined && (!validPID(m.pid_default) || !localManual(m)))
                 || (m.max_duty_pct !== undefined && !dutyAvailable(m.max_duty_pct))) throw Error();
@@ -349,7 +360,7 @@ export class Robot {
         this.update();
     }
     rest() {
-        if (!this.keepControl || !this.enabled || now() - this.lastDrive >= SEND_GAP_MS)
+        if (!this.keepControl || !this.enabled || now() - this.lastDrive >= this.sendGap)
             return this.release();
         this.clearInputs();
         // Resuming requires a board sample that applied this zero or a newer one.
@@ -367,7 +378,7 @@ export class Robot {
     }
 
     private usableTicket() {
-        if (this.ticket && now() - this.ticketAt < 125) return true;
+        if (this.ticket && now() - this.ticketAt < (this.driveWindow || 125)) return true;
         this.release();
         this.warn('时间凭据已过期，请重新申请控制权');
         return false;
@@ -375,7 +386,7 @@ export class Robot {
     private drive(neutral = false) {
         if (!this.enabled || !this.usableTicket()) return;
         // Let the previous ACK arrive, without queuing another speed behind it.
-        // tick() independently withdraws at a 105 ms inter-send gap.
+        // tick() independently withdraws when the send interval expires.
         // A release zero may overtake the ACK, never the preceding wire frame.
         if (!neutral && this.waiting('DRIVE')) return;
         if (this.socket?.bufferedAmount || this.sequence >= 0xffffffff) {
@@ -400,14 +411,16 @@ export class Robot {
         }
         if (!this.info) return;
         const age = t - this.lastFrame;
-        if (age >= 180 && this.age < 180) {
+        const maxAge = this.telemetryGap;
+        if (age >= maxAge && this.age < maxAge) {
             this.release();
             this.update();
         }
         this.age = age;
         if (document.hidden) return;
         if (this.enabled) {
-            if ((!this.keepControl && !this.held && t - this.armedAt >= 5000) || t - this.lastDrive >= SEND_GAP_MS)
+            if ((!this.keepControl && !this.held && t - this.armedAt >= 5000)
+                || t - this.lastDrive >= this.sendGap)
                 this.release();
             else if (t - this.lastDrive >= 48 ||
                 (this.localPair && !this.restingSeq && !this.sentMotion && this.held &&
